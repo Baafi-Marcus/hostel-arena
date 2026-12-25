@@ -1,9 +1,10 @@
 import { NextResponse } from 'next/server';
 import { db } from '@/prisma/db';
 import {
-  generateTournamentFixtures,
+  generateCompetitionDraw,
   isLeagueFormat,
   parseCompetitionRules,
+  prepareDrawOrder,
 } from '@/lib/tournament-engine';
 
 export async function POST(
@@ -23,30 +24,37 @@ export async function POST(
     }
 
     const allParticipants = await db.orm.public.TournamentParticipant.all();
-    const approvedParticipants = allParticipants.filter(
+    const activeRoster = allParticipants.filter(
       (p) =>
         p.tournamentId === tournamentId &&
-        (p.status === 'APPROVED' || p.status === 'CONFIRMED' || p.status === 'WINNER')
+        p.status !== 'PENDING_APPROVAL' &&
+        p.status !== 'REJECTED'
     );
 
     const minRequired = Math.max(2, tournament.minParticipants || 2);
-    if (approvedParticipants.length < minRequired) {
+    if (activeRoster.length < minRequired) {
       return NextResponse.json(
         {
-          error: `Need at least ${minRequired} players in the roster to generate fixtures (currently ${approvedParticipants.length}). Add players first!`,
+          error: `Need at least ${minRequired} players in the roster to generate fixtures (currently ${activeRoster.length}). Add players first!`,
         },
         { status: 400 }
       );
     }
 
+    // Reset participant statuses back to APPROVED when regenerating a fresh draw
+    for (const p of activeRoster) {
+      if (p.status === 'ELIMINATED' || p.status === 'WINNER') {
+        await db.orm.public.TournamentParticipant.where({ id: p.id }).update({
+          status: 'APPROVED',
+        });
+      }
+    }
+
     const rulesConfig = parseCompetitionRules(tournament.rules);
 
-    const sortedParticipants = [...approvedParticipants].sort((a, b) => {
-      if (a.seed && b.seed) return a.seed - b.seed;
-      return a.id - b.id;
-    });
-
-    const participantIds = sortedParticipants.map((p) => p.id);
+    // Randomize unseeded participants with Fisher-Yates shuffle on every draw
+    const drawOrdered = prepareDrawOrder(activeRoster);
+    const participantIds = drawOrdered.map((p) => p.id);
 
     // Delete old disputes and matches if regenerating
     const existingMatches = (await db.orm.public.Match.all()).filter(
@@ -67,16 +75,14 @@ export async function POST(
       await db.orm.public.Standing.where({ id: s.id }).delete();
     }
 
-    const fixturePlan = generateTournamentFixtures(
+    const drawPlan = generateCompetitionDraw(
       tournament.format,
       rulesConfig,
       participantIds
     );
 
     const createdMatches = [];
-    const participantGroupMap = new Map<number, string | null>();
-
-    for (const fixture of fixturePlan) {
+    for (const fixture of drawPlan.matches) {
       const match = await db.orm.public.Match.create({
         tournamentId,
         stage: fixture.stage,
@@ -89,11 +95,6 @@ export async function POST(
         notes: fixture.notes || null,
       });
       createdMatches.push(match);
-
-      if (fixture.groupName) {
-        participantGroupMap.set(fixture.homeParticipantId, fixture.groupName);
-        participantGroupMap.set(fixture.awayParticipantId, fixture.groupName);
-      }
     }
 
     const hasTable =
@@ -101,14 +102,14 @@ export async function POST(
       tournament.format === 'GROUP_TO_KNOCKOUT';
 
     if (hasTable) {
-      for (const [pId, grp] of participantGroupMap.entries()) {
+      for (const [pId, grp] of drawPlan.groupAssignments.entries()) {
         await db.orm.public.TournamentParticipant.where({ id: pId }).update({
           groupName: grp,
         });
       }
 
-      for (const p of approvedParticipants) {
-        const assignedGroup = participantGroupMap.get(p.id) ?? p.groupName ?? null;
+      for (const p of activeRoster) {
+        const assignedGroup = drawPlan.groupAssignments.get(p.id) ?? null;
         await db.orm.public.Standing.create({
           tournamentId,
           participantId: p.id,
@@ -125,19 +126,27 @@ export async function POST(
       }
     }
 
+    const updatedRules = {
+      ...rulesConfig,
+      byeParticipantIds: drawPlan.byeParticipantIds,
+      currentRound: 1,
+    };
+
     const updatedTournament = await db.orm.public.Tournament.where({ id: tournamentId }).update({
       status: 'IN_PROGRESS',
+      rules: JSON.stringify(updatedRules),
     });
 
     await db.orm.public.Announcement.create({
       tournamentId,
-      title: `${isLeagueFormat(tournament.format, tournament.rules) ? 'League' : 'Tournament'} Fixtures Generated!`,
-      content: `Official fixtures for ${tournament.title} are live (${createdMatches.length} matches scheduled).`,
+      title: `${isLeagueFormat(tournament.format, tournament.rules) ? 'League' : 'Tournament'} Draw Generated!`,
+      content: `Randomized fixtures for ${tournament.title} are live (${createdMatches.length} matches scheduled${drawPlan.byeParticipantIds.length ? `, ${drawPlan.byeParticipantIds.length} player(s) received a Round 1 bye` : ''}).`,
     });
 
     return NextResponse.json({
       tournament: updatedTournament,
       matchesGenerated: createdMatches.length,
+      byeCount: drawPlan.byeParticipantIds.length,
       fixtures: createdMatches,
     });
   } catch (error: any) {
