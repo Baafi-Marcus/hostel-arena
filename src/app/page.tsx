@@ -243,7 +243,7 @@ export default function HomePage() {
         if (pRes.ok && Array.isArray(pData.participants)) {
           setSelectedRoster(
             pData.participants.filter(
-              (p: any) => p.status === 'APPROVED' || p.status === 'CONFIRMED' || p.status === 'WINNER'
+              (p: any) => p.status !== 'PENDING_APPROVAL' && p.status !== 'REJECTED'
             )
           );
         }
@@ -1627,123 +1627,131 @@ export default function HomePage() {
               {/* KNOCKOUT BRACKET */}
               {competitionTab === 'bracket' && (
                 <div className="rounded-lg border border-border bg-card p-6 overflow-x-auto">
-                  {selectedCompetitionMatches.length > 0 ? (
-                    <div className="min-w-[760px] grid grid-cols-3 gap-8 relative">
-                      <div className="space-y-4">
-                        <div className="text-xs font-bold uppercase tracking-wider text-muted-foreground border-b border-border pb-2 flex items-center gap-1.5">
-                          <Swords className="w-3.5 h-3.5 text-primary" /> Early Rounds / Quarter-Finals
+                  {(() => {
+                    const koMatches = selectedCompetitionMatches.filter(
+                      (m) => m.stage !== 'Group Stage'
+                    );
+                    if (koMatches.length === 0) {
+                      return (
+                        <div className="p-8 text-center text-sm text-muted-foreground">
+                          Knockout bracket will appear once knockout fixtures are generated.
                         </div>
-                        <div className="space-y-4">
-                          {selectedCompetitionMatches
-                            .filter(
-                              (m) =>
-                                m.stage === 'Round of 16' ||
-                                m.stage === 'Quarter-Finals' ||
-                                m.stage === 'Knockout Round 1'
-                            )
-                            .map((m) => (
-                              <div
-                                key={m.id}
-                                onClick={() => setActiveMatchModal(m)}
-                                className="cursor-pointer rounded-md border border-border bg-secondary/40 p-3 hover:border-primary/50 transition space-y-2 shadow-sm"
-                              >
-                                <div className="flex items-center justify-between text-[11px] text-muted-foreground">
-                                  <span>{m.stage} #{m.matchNumber ?? m.id}</span>
-                                  <StatusBadge status={m.status} />
-                                </div>
-                                <div className="space-y-1 text-xs">
-                                  <div className="flex items-center justify-between px-2 py-1 rounded bg-card">
-                                    <span className="truncate">{m.homeParticipant.userName} ({m.homeParticipant.teamName})</span>
-                                    <span className="font-display text-sm text-primary">{m.homeScore ?? '-'}</span>
-                                  </div>
-                                  <div className="flex items-center justify-between px-2 py-1 rounded bg-card">
-                                    <span className="truncate">{m.awayParticipant.userName} ({m.awayParticipant.teamName})</span>
-                                    <span className="font-display text-sm text-primary">{m.awayScore ?? '-'}</span>
-                                  </div>
-                                </div>
-                              </div>
-                            ))}
-                        </div>
-                      </div>
+                      );
+                    }
 
-                      <div className="space-y-4">
-                        <div className="text-xs font-bold uppercase tracking-wider text-muted-foreground border-b border-border pb-2 flex items-center gap-1.5">
-                          <Swords className="w-3.5 h-3.5 text-primary" /> Semi-Finals
-                        </div>
-                        <div className="space-y-8 pt-4">
-                          {selectedCompetitionMatches
-                            .filter((m) => m.stage === 'Semi-Finals')
-                            .map((m) => (
-                              <div
-                                key={m.id}
-                                onClick={() => setActiveMatchModal(m)}
-                                className="cursor-pointer rounded-md border border-border bg-secondary/40 p-3 hover:border-primary/50 transition space-y-2 shadow-sm"
-                              >
-                                <div className="flex items-center justify-between text-[11px] text-muted-foreground">
-                                  <span>SF #{m.matchNumber ?? m.id}</span>
-                                  <StatusBadge status={m.status} />
-                                </div>
-                                <div className="space-y-1 text-xs">
-                                  <div className="flex items-center justify-between px-2 py-1 rounded bg-card font-semibold">
-                                    <span className="truncate">{m.homeParticipant.userName}</span>
-                                    <span className="font-display text-sm text-primary">{m.homeScore ?? '-'}</span>
-                                  </div>
-                                  <div className="flex items-center justify-between px-2 py-1 rounded bg-card font-semibold">
-                                    <span className="truncate">{m.awayParticipant.userName}</span>
-                                    <span className="font-display text-sm text-primary">{m.awayScore ?? '-'}</span>
-                                  </div>
-                                </div>
-                              </div>
-                            ))}
-                        </div>
-                      </div>
+                    const stageOrder: string[] = [];
+                    const byStage = new Map<string, Match[]>();
+                    const sortedKo = [...koMatches].sort((a, b) => (a.round - b.round) || (a.id - b.id));
+                    for (const m of sortedKo) {
+                      if (!byStage.has(m.stage)) {
+                        byStage.set(m.stage, []);
+                        stageOrder.push(m.stage);
+                      }
+                      byStage.get(m.stage)!.push(m);
+                    }
 
-                      <div className="space-y-4">
-                        <div className="text-xs font-bold uppercase tracking-wider text-accent border-b border-border pb-2 flex items-center justify-between">
-                          <span className="flex items-center gap-1.5">
-                            <img src="/Kings-League-Golden-Crown-7845498.png" alt="Crown" className="h-4 w-auto" />
-                            Championship Final
-                          </span>
-                          <img src="/UEFA-Champions-League-Trophy-Cup-44187.png" alt="Cup" className="h-5 w-auto" />
-                        </div>
-                        <div className="pt-8 flex flex-col items-center">
-                          <img
-                            src="/UEFA-Champions-League-Trophy-Cup-44187.png"
-                            alt="Trophy"
-                            className="h-20 w-auto object-contain filter drop-shadow mb-3"
-                          />
-                          {selectedCompetitionMatches
-                            .filter((m) => m.stage === 'Final')
-                            .map((m) => (
+                    return (
+                      <div
+                        className="grid gap-6 min-w-[680px]"
+                        style={{ gridTemplateColumns: `repeat(${Math.max(1, stageOrder.length)}, minmax(220px, 1fr))` }}
+                      >
+                        {stageOrder.map((stageName) => {
+                          const stageMatches = byStage.get(stageName) || [];
+                          const isFinalStage = stageName === 'Final';
+                          return (
+                            <div key={stageName} className="space-y-4">
                               <div
-                                key={m.id}
-                                onClick={() => setActiveMatchModal(m)}
-                                className="w-full cursor-pointer rounded-lg border-2 border-accent/40 bg-accent/5 p-4 hover:border-accent transition space-y-3 shadow-glow"
+                                className={cn(
+                                  'text-xs font-bold uppercase tracking-wider border-b border-border pb-2 flex items-center justify-between',
+                                  isFinalStage ? 'text-accent' : 'text-muted-foreground'
+                                )}
                               >
-                                <div className="flex items-center justify-between text-[11px] font-bold text-accent">
-                                  <span>Grand Final</span>
-                                  <StatusBadge status={m.status} />
-                                </div>
-                                <div className="space-y-2 text-xs font-bold">
-                                  <div className="flex items-center justify-between px-2.5 py-1.5 rounded bg-card">
-                                    <span>{m.homeParticipant.userName}</span>
-                                    <span className="font-display text-sm text-accent">{m.homeScore ?? '-'}</span>
-                                  </div>
-                                  <div className="flex items-center justify-between px-2.5 py-1.5 rounded bg-card">
-                                    <span>{m.awayParticipant.userName}</span>
-                                    <span className="font-display text-sm text-accent">{m.awayScore ?? '-'}</span>
-                                  </div>
-                                </div>
+                                <span className="flex items-center gap-1.5">
+                                  {isFinalStage ? (
+                                    <img src="/Kings-League-Golden-Crown-7845498.png" alt="Crown" className="h-4 w-auto" />
+                                  ) : (
+                                    <Swords className="w-3.5 h-3.5 text-primary" />
+                                  )}
+                                  {stageName}
+                                </span>
+                                {isFinalStage && (
+                                  <img src="/UEFA-Champions-League-Trophy-Cup-44187.png" alt="Cup" className="h-5 w-auto" />
+                                )}
                               </div>
-                            ))}
-                        </div>
+
+                              {isFinalStage && (
+                                <div className="flex justify-center pt-2">
+                                  <img
+                                    src="/UEFA-Champions-League-Trophy-Cup-44187.png"
+                                    alt="Trophy"
+                                    className="h-16 w-auto object-contain filter drop-shadow"
+                                  />
+                                </div>
+                              )}
+
+                              <div className="space-y-4">
+                                {stageMatches.map((m) => {
+                                  const hWin =
+                                    m.status === 'COMPLETED' &&
+                                    (m.homeScore ?? -1) > (m.awayScore ?? -1);
+                                  const aWin =
+                                    m.status === 'COMPLETED' &&
+                                    (m.awayScore ?? -1) > (m.homeScore ?? -1);
+                                  return (
+                                    <div
+                                      key={m.id}
+                                      onClick={() => setActiveMatchModal(m)}
+                                      className={cn(
+                                        'cursor-pointer rounded-md border p-3 transition space-y-2 shadow-sm',
+                                        isFinalStage
+                                          ? 'border-accent/40 bg-accent/5 hover:border-accent shadow-glow'
+                                          : 'border-border bg-secondary/40 hover:border-primary/50'
+                                      )}
+                                    >
+                                      <div className="flex items-center justify-between text-[11px] text-muted-foreground">
+                                        <span>
+                                          {isFinalStage ? 'Grand Final' : `Tie #${m.matchNumber ?? m.id}`}
+                                        </span>
+                                        <StatusBadge status={m.status} />
+                                      </div>
+                                      <div className="space-y-1 text-xs">
+                                        <div
+                                          className={cn(
+                                            'flex items-center justify-between px-2 py-1 rounded bg-card',
+                                            hWin && 'ring-1 ring-primary font-bold text-foreground'
+                                          )}
+                                        >
+                                          <span className="truncate">
+                                            {m.homeParticipant.userName} ({m.homeParticipant.teamName})
+                                          </span>
+                                          <span className="font-display text-sm text-primary ml-2">
+                                            {m.homeScore ?? '-'}
+                                          </span>
+                                        </div>
+                                        <div
+                                          className={cn(
+                                            'flex items-center justify-between px-2 py-1 rounded bg-card',
+                                            aWin && 'ring-1 ring-primary font-bold text-foreground'
+                                          )}
+                                        >
+                                          <span className="truncate">
+                                            {m.awayParticipant.userName} ({m.awayParticipant.teamName})
+                                          </span>
+                                          <span className="font-display text-sm text-primary ml-2">
+                                            {m.awayScore ?? '-'}
+                                          </span>
+                                        </div>
+                                      </div>
+                                    </div>
+                                  );
+                                })}
+                              </div>
+                            </div>
+                          );
+                        })}
                       </div>
-                    </div>
-                  ) : (
-                    <div className="p-8 text-center text-sm text-muted-foreground">
-                      Knockout bracket will appear once fixtures are generated.
-                    </div>
-                  )}
+                    );
+                  })()}
                 </div>
               )}
 
@@ -1759,7 +1767,19 @@ export default function HomePage() {
                         <div className="flex items-center gap-3 min-w-0">
                           <span className="font-display text-lg text-muted-foreground w-5">{idx + 1}</span>
                           <div className="min-w-0">
-                            <div className="font-semibold text-sm truncate">{p.userName}</div>
+                            <div className="font-semibold text-sm truncate flex items-center gap-1.5">
+                              <span className="truncate">{p.userName}</span>
+                              {p.status === 'WINNER' && (
+                                <span className="text-[10px] px-1.5 py-0.5 rounded bg-amber-500/20 text-amber-400 font-bold uppercase">
+                                  Champion
+                                </span>
+                              )}
+                              {p.status === 'ELIMINATED' && (
+                                <span className="text-[10px] px-1.5 py-0.5 rounded bg-secondary text-muted-foreground font-bold uppercase">
+                                  Out
+                                </span>
+                              )}
+                            </div>
                             <div className="text-xs text-muted-foreground truncate">
                               {p.teamName || 'Unassigned'} {p.groupName ? `· ${p.groupName}` : ''}
                             </div>

@@ -24,7 +24,8 @@ export async function recomputeCompetitionStandings(tournamentId: number) {
   const participants = allParticipants.filter(
     (p) =>
       p.tournamentId === tournamentId &&
-      (p.status === 'APPROVED' || p.status === 'CONFIRMED' || p.status === 'WINNER')
+      p.status !== 'PENDING_APPROVAL' &&
+      p.status !== 'REJECTED'
   );
 
   const allMatches = await db.orm.public.Match.all();

@@ -41,6 +41,7 @@ export function MatchesManagerTab({
   const [filterStage, setFilterStage] = useState('ALL');
   const [isDeleting, setIsDeleting] = useState<number | null>(null);
   const [quickScores, setQuickScores] = useState<Record<number, { home: string; away: string; saving?: boolean }>>({});
+  const [progressionBanner, setProgressionBanner] = useState<string | null>(null);
 
   const activeMatches = matches.filter((m) => m.tournamentId === activeTournamentId || !m.tournamentId);
   const stages = Array.from(new Set(activeMatches.map((m) => m.stage)));
@@ -94,11 +95,20 @@ export function MatchesManagerTab({
           status: 'COMPLETED',
         }),
       });
+      const data = await res.json();
       if (res.ok) {
+        if (data?.progression?.progressed) {
+          if (data.progression.championParticipantId) {
+            setProgressionBanner('Competition complete! Champion has been crowned automatically.');
+          } else if (data.progression.stageCreated) {
+            setProgressionBanner(
+              `Round complete! Auto-generated ${data.progression.stageCreated} (${data.progression.matchesCreated} match${data.progression.matchesCreated === 1 ? '' : 'es'}).`
+            );
+          }
+        }
         onRefreshMatches();
       } else {
-        const err = await res.json();
-        alert(err.error || 'Failed to save score');
+        alert(data.error || 'Failed to save score');
       }
     } catch (e) {
       console.error(e);
@@ -168,6 +178,15 @@ export function MatchesManagerTab({
       </div>
 
       {/* Stage Filters */}
+      {progressionBanner && (
+        <div className="p-3 rounded-lg bg-emerald-500/15 border border-emerald-500/30 text-emerald-400 text-xs font-bold flex items-center justify-between">
+          <span>{progressionBanner}</span>
+          <button onClick={() => setProgressionBanner(null)} className="underline">
+            Dismiss
+          </button>
+        </div>
+      )}
+
       <div className="flex items-center gap-2 border-b border-border pb-3 overflow-x-auto text-xs font-bold">
         <button
           onClick={() => setFilterStage('ALL')}
