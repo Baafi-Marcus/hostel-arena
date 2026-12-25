@@ -81,8 +81,9 @@ export async function POST(request: Request) {
         favoriteTeam,
       },
     });
-  } catch (error: any) {
+  } catch (error: unknown) {
+    const message = error instanceof Error ? error.message : 'Failed to sign in';
     console.error('Login error:', error);
-    return NextResponse.json({ error: error.message || 'Failed to sign in' }, { status: 500 });
+    return NextResponse.json({ error: message }, { status: 500 });
   }
 }

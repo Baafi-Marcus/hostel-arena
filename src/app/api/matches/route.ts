@@ -1,15 +1,22 @@
 import { NextResponse } from 'next/server';
 import { db } from '@/prisma/db';
+import { requireAdminSession } from '@/lib/admin-session';
 
 export async function GET(request: Request) {
   try {
     const { searchParams } = new URL(request.url);
     const tournamentIdParam = searchParams.get('tournamentId');
+    const tId = tournamentIdParam ? parseInt(tournamentIdParam, 10) : NaN;
+    const hasFilter = !isNaN(tId);
 
-    const allMatches = await db.orm.public.Match.all();
-    const allParticipants = await db.orm.public.TournamentParticipant.all();
-    const allUsers = await db.orm.public.User.all();
-    const allTournaments = await db.orm.public.Tournament.all();
+    const [matches, allParticipants, allUsers, allTournaments] = await Promise.all([
+      hasFilter ? db.orm.public.Match.where({ tournamentId: tId }).all() : db.orm.public.Match.all(),
+      hasFilter
+        ? db.orm.public.TournamentParticipant.where({ tournamentId: tId }).all()
+        : db.orm.public.TournamentParticipant.all(),
+      db.orm.public.User.all(),
+      db.orm.public.Tournament.all(),
+    ]);
 
     const userMap = new Map(allUsers.map((u) => [u.id, u]));
     const tourneyMap = new Map(allTournaments.map((t) => [t.id, t]));
@@ -36,14 +43,6 @@ export async function GET(request: Request) {
         ];
       })
     );
-
-    let matches = allMatches;
-    if (tournamentIdParam) {
-      const tId = parseInt(tournamentIdParam, 10);
-      if (!isNaN(tId)) {
-        matches = matches.filter((m) => m.tournamentId === tId);
-      }
-    }
 
     const enriched = matches.map((m) => {
       const homeP = partMap.get(m.homeParticipantId);
@@ -73,13 +72,17 @@ export async function GET(request: Request) {
     });
 
     return NextResponse.json({ matches: enriched });
-  } catch (error: any) {
+  } catch (error: unknown) {
+    const message = error instanceof Error ? error.message : 'Failed to fetch matches';
     console.error('Error fetching matches:', error);
-    return NextResponse.json({ error: error.message }, { status: 500 });
+    return NextResponse.json({ error: message }, { status: 500 });
   }
 }
 
 export async function POST(request: Request) {
+  const { errorResponse } = requireAdminSession(request);
+  if (errorResponse) return errorResponse;
+
   try {
     const body = await request.json();
     const {
@@ -115,8 +118,9 @@ export async function POST(request: Request) {
     });
 
     return NextResponse.json({ match: created }, { status: 201 });
-  } catch (error: any) {
+  } catch (error: unknown) {
+    const message = error instanceof Error ? error.message : 'Failed to create match';
     console.error('Error creating match:', error);
-    return NextResponse.json({ error: error.message }, { status: 500 });
+    return NextResponse.json({ error: message }, { status: 500 });
   }
 }

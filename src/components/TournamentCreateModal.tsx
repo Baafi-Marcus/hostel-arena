@@ -1,13 +1,13 @@
 'use client';
 
-import React, { useState, useEffect } from 'react';
-import { X, Trophy, Shield, Award, Clock, AlertCircle, Layers } from 'lucide-react';
-import { CompetitionType } from '@/types';
+import React, { useState } from 'react';
+import { X, Trophy, Shield, Award, AlertCircle, Layers } from 'lucide-react';
+import { CompetitionType, Tournament } from '@/types';
 
 interface TournamentCreateModalProps {
   isOpen: boolean;
   onClose: () => void;
-  onCreated: (newTournament: any) => void;
+  onCreated: (newTournament: Tournament) => void;
   currentUserId: number;
   initialType?: CompetitionType;
 }
@@ -50,7 +50,7 @@ export function TournamentCreateModal({
   const [penaltiesEnabled, setPenaltiesEnabled] = useState(true);
   const [pointsWin, setPointsWin] = useState(3);
   const [pointsDraw, setPointsDraw] = useState(1);
-  const [pointsLoss, setPointsLoss] = useState(0);
+  const [pointsLoss] = useState(0);
   const [tiebreaker, setTiebreaker] = useState<'GD_THEN_GF' | 'H2H_THEN_GD'>('GD_THEN_GF');
   const [seasonLabel, setSeasonLabel] = useState('Season 1');
   const [difficulty, setDifficulty] = useState('LEGENDARY');
@@ -59,17 +59,6 @@ export function TournamentCreateModal({
   const [activeTab, setActiveTab] = useState<'basics' | 'rules' | 'prizes'>('basics');
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
-
-  useEffect(() => {
-    if (isOpen) {
-      setCompetitionType(initialType);
-      setFormat(initialType === 'LEAGUE' ? 'LEAGUE' : 'SINGLE_ELIMINATION');
-      setLegs(initialType === 'LEAGUE' ? 1 : 1);
-      setMaxParticipants(initialType === 'LEAGUE' ? 10 : 8);
-      setErrorMessage(null);
-      setActiveTab('basics');
-    }
-  }, [isOpen, initialType]);
 
   if (!isOpen) return null;
 
@@ -149,8 +138,8 @@ export function TournamentCreateModal({
       setDescription('');
       onCreated(data.tournament);
       onClose();
-    } catch (err: any) {
-      setErrorMessage(err.message);
+    } catch (err: unknown) {
+      setErrorMessage(err instanceof Error ? err.message : 'Failed to create competition');
     } finally {
       setIsSubmitting(false);
     }
@@ -482,7 +471,7 @@ export function TournamentCreateModal({
                     ) : (
                       <select
                         value={tiebreaker}
-                        onChange={(e) => setTiebreaker(e.target.value as any)}
+                        onChange={(e) => setTiebreaker(e.target.value as 'GD_THEN_GF' | 'H2H_THEN_GD')}
                         className="w-full text-xs rounded bg-card border border-border px-2 py-2 text-foreground"
                       >
                         <option value="GD_THEN_GF">Goal Diff → GF</option>
@@ -534,7 +523,7 @@ export function TournamentCreateModal({
                       </label>
                       <select
                         value={extraTime}
-                        onChange={(e) => setExtraTime(e.target.value as any)}
+                        onChange={(e) => setExtraTime(e.target.value as 'NONE' | 'CLASSIC' | 'GOLDEN_GOAL')}
                         className="w-full text-xs rounded-lg bg-secondary border border-border px-3 py-2.5 text-foreground focus:border-primary focus:outline-none"
                       >
                         <option value="CLASSIC">Classic Extra Time</option>
@@ -626,7 +615,7 @@ export function TournamentCreateModal({
                 </label>
                 <select
                   value={initialStatus}
-                  onChange={(e) => setInitialStatus(e.target.value as any)}
+                  onChange={(e) => setInitialStatus(e.target.value as 'DRAFT' | 'REGISTRATION_OPEN')}
                   className="w-full text-xs rounded-lg bg-secondary border border-border px-3 py-2.5 text-foreground focus:border-primary focus:outline-none font-semibold"
                 >
                   <option value="DRAFT">DRAFT — Admin adds players directly before opening</option>

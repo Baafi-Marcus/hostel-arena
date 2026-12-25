@@ -1,6 +1,8 @@
 import { NextResponse } from 'next/server';
 import { db } from '@/prisma/db';
-import { isLeagueFormat } from '@/lib/tournament-engine';
+import { isLeagueFormat, parseCompetitionRules } from '@/lib/tournament-engine';
+import { sortStandingRows } from '@/lib/standings-helper';
+import { requireAdminSession } from '@/lib/admin-session';
 
 export async function GET(
   request: Request,
@@ -13,15 +15,20 @@ export async function GET(
       return NextResponse.json({ error: 'Invalid competition ID' }, { status: 400 });
     }
 
-    const tournament = await db.orm.public.Tournament.where({ id: tournamentId }).first();
+    const [tournament, participants, allUsers, matches, rawStandings, announcements] =
+      await Promise.all([
+        db.orm.public.Tournament.where({ id: tournamentId }).first(),
+        db.orm.public.TournamentParticipant.where({ tournamentId }).all(),
+        db.orm.public.User.all(),
+        db.orm.public.Match.where({ tournamentId }).all(),
+        db.orm.public.Standing.where({ tournamentId }).all(),
+        db.orm.public.Announcement.where({ tournamentId }).all(),
+      ]);
+
     if (!tournament) {
       return NextResponse.json({ error: 'Competition not found' }, { status: 404 });
     }
 
-    const allParticipants = await db.orm.public.TournamentParticipant.all();
-    const participants = allParticipants.filter((p) => p.tournamentId === tournamentId);
-
-    const allUsers = await db.orm.public.User.all();
     const userMap = new Map(allUsers.map((u) => [u.id, u]));
 
     const enrichedParticipants = participants.map((p) => {
@@ -43,29 +50,25 @@ export async function GET(
     });
     const partMap = new Map(enrichedParticipants.map((p) => [p.id, p]));
 
-    const allMatches = await db.orm.public.Match.all();
-    const matches = allMatches.filter((m) => m.tournamentId === tournamentId);
+    const rules = parseCompetitionRules(tournament.rules);
+    const enrichedStandings = rawStandings.map((s) => {
+      const p = partMap.get(s.participantId);
+      return {
+        ...s,
+        participantName: p?.userName || `Player #${s.participantId}`,
+        username: p?.username || '',
+        teamName: p?.teamName || 'Unassigned',
+      };
+    });
 
-    const allStandings = await db.orm.public.Standing.all();
-    const standings = allStandings
-      .filter((s) => s.tournamentId === tournamentId)
-      .map((s) => {
-        const p = partMap.get(s.participantId);
-        return {
-          ...s,
-          participantName: p?.userName || `Player #${s.participantId}`,
-          username: p?.username || '',
-          teamName: p?.teamName || 'Unassigned',
-        };
-      })
-      .sort((a, b) => {
-        if (b.points !== a.points) return b.points - a.points;
-        if (b.goalDifference !== a.goalDifference) return b.goalDifference - a.goalDifference;
-        return b.goalsFor - a.goalsFor;
-      });
-
-    const allAnnouncements = await db.orm.public.Announcement.all();
-    const announcements = allAnnouncements.filter((a) => a.tournamentId === tournamentId);
+    const standings = sortStandingRows(
+      enrichedStandings,
+      matches,
+      rules.tiebreaker || 'GD_THEN_GF',
+      rules.pointsWin ?? 3,
+      rules.pointsDraw ?? 1,
+      rules.pointsLoss ?? 0
+    );
 
     return NextResponse.json({
       tournament: {
@@ -77,8 +80,9 @@ export async function GET(
       standings,
       announcements,
     });
-  } catch (error: any) {
-    return NextResponse.json({ error: error.message }, { status: 500 });
+  } catch (error: unknown) {
+    const message = error instanceof Error ? error.message : 'Failed to fetch competition';
+    return NextResponse.json({ error: message }, { status: 500 });
   }
 }
 
@@ -86,6 +90,9 @@ export async function PATCH(
   request: Request,
   { params }: { params: Promise<{ id: string }> }
 ) {
+  const { errorResponse } = requireAdminSession(request);
+  if (errorResponse) return errorResponse;
+
   try {
     const { id } = await params;
     const tournamentId = parseInt(id, 10);
@@ -99,7 +106,7 @@ export async function PATCH(
     }
 
     const body = await request.json();
-    const updateData: any = {};
+    const updateData: Record<string, unknown> = {};
 
     if (body.title !== undefined) updateData.title = body.title;
     if (body.description !== undefined) updateData.description = body.description;
@@ -113,7 +120,7 @@ export async function PATCH(
     if (body.bannerUrl !== undefined) updateData.bannerUrl = body.bannerUrl;
 
     if (body.rules !== undefined || body.competitionType !== undefined) {
-      let rulesObj: Record<string, any> = {};
+      let rulesObj: Record<string, unknown> = {};
       const sourceRules = body.rules !== undefined ? body.rules : existing.rules;
       if (typeof sourceRules === 'object' && sourceRules !== null) {
         rulesObj = { ...sourceRules };
@@ -140,8 +147,9 @@ export async function PATCH(
           }
         : null,
     });
-  } catch (error: any) {
-    return NextResponse.json({ error: error.message }, { status: 500 });
+  } catch (error: unknown) {
+    const message = error instanceof Error ? error.message : 'Failed to update competition';
+    return NextResponse.json({ error: message }, { status: 500 });
   }
 }
 
@@ -149,6 +157,9 @@ export async function DELETE(
   request: Request,
   { params }: { params: Promise<{ id: string }> }
 ) {
+  const { errorResponse } = requireAdminSession(request);
+  if (errorResponse) return errorResponse;
+
   try {
     const { id } = await params;
     const tournamentId = parseInt(id, 10);
@@ -156,38 +167,36 @@ export async function DELETE(
       return NextResponse.json({ error: 'Invalid competition ID' }, { status: 400 });
     }
 
-    const allMatches = await db.orm.public.Match.all();
-    const tourneyMatches = allMatches.filter((m) => m.tournamentId === tournamentId);
+    const [tourneyMatches, allDisputes, standings, announcements, participants] = await Promise.all([
+      db.orm.public.Match.where({ tournamentId }).all(),
+      db.orm.public.MatchDispute.all(),
+      db.orm.public.Standing.where({ tournamentId }).all(),
+      db.orm.public.Announcement.where({ tournamentId }).all(),
+      db.orm.public.TournamentParticipant.where({ tournamentId }).all(),
+    ]);
+
     const matchIds = new Set(tourneyMatches.map((m) => m.id));
+    await Promise.all(
+      allDisputes
+        .filter((d) => matchIds.has(d.matchId))
+        .map((d) => db.orm.public.MatchDispute.where({ id: d.id }).delete())
+    );
 
-    const allDisputes = await db.orm.public.MatchDispute.all();
-    for (const d of allDisputes.filter((d) => matchIds.has(d.matchId))) {
-      await db.orm.public.MatchDispute.where({ id: d.id }).delete();
-    }
+    await Promise.all([
+      ...tourneyMatches.map((m) => db.orm.public.Match.where({ id: m.id }).delete()),
+      ...standings.map((s) => db.orm.public.Standing.where({ id: s.id }).delete()),
+      ...announcements.map((a) => db.orm.public.Announcement.where({ id: a.id }).delete()),
+    ]);
 
-    for (const m of tourneyMatches) {
-      await db.orm.public.Match.where({ id: m.id }).delete();
-    }
-
-    const allStandings = await db.orm.public.Standing.all();
-    for (const s of allStandings.filter((s) => s.tournamentId === tournamentId)) {
-      await db.orm.public.Standing.where({ id: s.id }).delete();
-    }
-
-    const allAnnouncements = await db.orm.public.Announcement.all();
-    for (const a of allAnnouncements.filter((a) => a.tournamentId === tournamentId)) {
-      await db.orm.public.Announcement.where({ id: a.id }).delete();
-    }
-
-    const allParticipants = await db.orm.public.TournamentParticipant.all();
-    for (const p of allParticipants.filter((p) => p.tournamentId === tournamentId)) {
-      await db.orm.public.TournamentParticipant.where({ id: p.id }).delete();
-    }
+    await Promise.all(
+      participants.map((p) => db.orm.public.TournamentParticipant.where({ id: p.id }).delete())
+    );
 
     await db.orm.public.Tournament.where({ id: tournamentId }).delete();
 
     return NextResponse.json({ success: true, message: `Competition #${tournamentId} deleted` });
-  } catch (error: any) {
-    return NextResponse.json({ error: error.message }, { status: 500 });
+  } catch (error: unknown) {
+    const message = error instanceof Error ? error.message : 'Failed to delete competition';
+    return NextResponse.json({ error: message }, { status: 500 });
   }
 }

@@ -14,7 +14,6 @@ import {
   Shield,
   LayoutDashboard,
   Home as HomeIcon,
-  Users,
   BarChart2,
   Calendar,
   History,
@@ -27,7 +26,25 @@ import {
 import { AuthModal } from '@/components/AuthModal';
 import { FC_TEAMS } from '@/lib/teams';
 import { isLeagueFormat, parseCompetitionRules } from '@/lib/tournament-engine';
-import { Match, Standing, Tournament, User } from '@/types';
+import { Announcement, Match, Standing, Tournament, TournamentParticipant, User } from '@/types';
+
+interface NotificationItem {
+  id: number;
+  title: string;
+  message: string;
+  time: string;
+  unread: boolean;
+}
+
+interface RosterParticipantItem extends TournamentParticipant {
+  user?: {
+    id: number;
+    name: string;
+    username: string;
+    eloRating: number;
+    role: string;
+  } | null;
+}
 import { cn } from '@/lib/utils';
 
 const CURRENT_USER_SPECTATOR: User = {
@@ -109,7 +126,7 @@ export default function HomePage() {
   // Live DB state
   const [matches, setMatches] = useState<Match[]>([]);
   const [tournaments, setTournaments] = useState<Tournament[]>([]);
-  const [announcements, setAnnouncements] = useState<any[]>([]);
+  const [announcements, setAnnouncements] = useState<Announcement[]>([]);
   const [usersList, setUsersList] = useState<User[]>([]);
 
   // Selected competition in Competitions Center
@@ -117,7 +134,7 @@ export default function HomePage() {
   const [selectedCompetitionId, setSelectedCompetitionId] = useState<number | null>(null);
   const [competitionTab, setCompetitionTab] = useState<'standings' | 'fixtures' | 'bracket' | 'roster'>('standings');
   const [selectedStandings, setSelectedStandings] = useState<Standing[]>([]);
-  const [selectedRoster, setSelectedRoster] = useState<any[]>([]);
+  const [selectedRoster, setSelectedRoster] = useState<RosterParticipantItem[]>([]);
 
   // Modals
   const [registerModalTournament, setRegisterModalTournament] = useState<Tournament | null>(null);
@@ -136,7 +153,7 @@ export default function HomePage() {
   const [h2hPlayer2Id, setH2hPlayer2Id] = useState<number>(0);
 
   // Notifications
-  const [notifications, setNotifications] = useState<any[]>([]);
+  const [notifications, setNotifications] = useState<NotificationItem[]>([]);
   const [isNotificationsOpen, setIsNotificationsOpen] = useState(false);
 
   // Player space sidebar tab
@@ -147,10 +164,11 @@ export default function HomePage() {
       const res = await fetch('/api/tournaments');
       const data = await res.json();
       if (res.ok && Array.isArray(data.tournaments)) {
-        setTournaments(data.tournaments);
+        const list = data.tournaments as Tournament[];
+        setTournaments(list);
         setSelectedCompetitionId((prev) => {
-          if (prev && data.tournaments.some((t: any) => t.id === prev)) return prev;
-          return data.tournaments[0]?.id ?? null;
+          if (prev && list.some((t) => t.id === prev)) return prev;
+          return list[0]?.id ?? null;
         });
       }
     } catch (e) {
@@ -158,56 +176,53 @@ export default function HomePage() {
     }
   }, []);
 
-  const fetchUsers = useCallback(async () => {
-    try {
-      const res = await fetch('/api/users');
-      const data = await res.json();
-      if (res.ok && Array.isArray(data.users)) {
-        const competitorsOnly = data.users.filter((u: any) => u.role !== 'ADMIN');
-        const sorted = [...competitorsOnly].sort((a, b) => (b.eloRating || 1200) - (a.eloRating || 1200));
-        setUsersList(sorted);
-        if (sorted.length >= 2) {
-          setH2hPlayer1Id((prev) => (sorted.some((s: any) => s.id === prev) ? prev : sorted[0].id));
-          setH2hPlayer2Id((prev) => (sorted.some((s: any) => s.id === prev) ? prev : sorted[1].id));
-        } else if (sorted.length === 1) {
-          setH2hPlayer1Id(sorted[0].id);
-        }
-      }
-    } catch (e) {
-      console.error('Failed to load players:', e);
-    }
-  }, []);
-
-  const fetchMatches = useCallback(async () => {
-    try {
-      const res = await fetch('/api/matches');
-      const data = await res.json();
-      if (res.ok && Array.isArray(data.matches)) {
-        setMatches(data.matches);
-      }
-    } catch (e) {
-      console.error('Failed to load matches:', e);
-    }
-  }, []);
-
-  const fetchAnnouncements = useCallback(async () => {
-    try {
-      const res = await fetch('/api/announcements');
-      const data = await res.json();
-      if (res.ok && Array.isArray(data.announcements)) {
-        setAnnouncements(data.announcements);
-      }
-    } catch (e) {
-      console.error('Failed to load announcements:', e);
-    }
-  }, []);
-
   useEffect(() => {
-    fetchTournaments();
-    fetchUsers();
-    fetchMatches();
-    fetchAnnouncements();
-  }, [fetchTournaments, fetchUsers, fetchMatches, fetchAnnouncements]);
+    let active = true;
+    const syncAll = async () => {
+      try {
+        const [tRes, uRes, mRes, aRes] = await Promise.all([
+          fetch('/api/tournaments').then((r) => r.json()),
+          fetch('/api/users').then((r) => r.json()),
+          fetch('/api/matches').then((r) => r.json()),
+          fetch('/api/announcements').then((r) => r.json()),
+        ]);
+        if (!active) return;
+        if (Array.isArray(tRes.tournaments)) {
+          const list = tRes.tournaments as Tournament[];
+          setTournaments(list);
+          setSelectedCompetitionId((prev) =>
+            prev && list.some((t) => t.id === prev) ? prev : list[0]?.id ?? null
+          );
+        }
+        if (Array.isArray(uRes.users)) {
+          const sorted = (uRes.users as User[])
+            .filter((u) => u.role !== 'ADMIN')
+            .sort((a, b) => (b.eloRating || 1200) - (a.eloRating || 1200));
+          setUsersList(sorted);
+          if (sorted.length >= 2) {
+            setH2hPlayer1Id((prev) => (sorted.some((s) => s.id === prev) ? prev : sorted[0].id));
+            setH2hPlayer2Id((prev) => (sorted.some((s) => s.id === prev) ? prev : sorted[1].id));
+          } else if (sorted.length === 1) {
+            setH2hPlayer1Id(sorted[0].id);
+          }
+        }
+        if (Array.isArray(mRes.matches)) setMatches(mRes.matches);
+        if (Array.isArray(aRes.announcements)) setAnnouncements(aRes.announcements);
+      } catch (e) {
+        console.error('Failed to sync arena data:', e);
+      }
+    };
+
+    syncAll();
+    const onFocus = () => {
+      syncAll();
+    };
+    window.addEventListener('focus', onFocus);
+    return () => {
+      active = false;
+      window.removeEventListener('focus', onFocus);
+    };
+  }, []);
 
   // Fetch standings & roster for the selected competition
   const selectedCompetition = useMemo(
@@ -216,43 +231,35 @@ export default function HomePage() {
   );
 
   useEffect(() => {
-    if (!selectedCompetition) {
-      setSelectedStandings([]);
-      setSelectedRoster([]);
-      return;
-    }
+    if (!selectedCompetition) return;
+    let active = true;
 
-    const isLeague = isLeagueFormat(selectedCompetition.format, selectedCompetition.rules);
-    if (isLeague || selectedCompetition.format === 'GROUP_TO_KNOCKOUT') {
-      setCompetitionTab((prev) => (prev === 'bracket' && isLeague ? 'standings' : prev));
-    } else {
-      setCompetitionTab((prev) => (prev === 'standings' ? 'bracket' : prev));
-    }
-
-    const loadCompetitionDetails = async () => {
-      try {
-        const [stRes, pRes] = await Promise.all([
-          fetch(`/api/standings?tournamentId=${selectedCompetition.id}`),
-          fetch(`/api/tournaments/${selectedCompetition.id}/participants`),
-        ]);
-        const stData = await stRes.json();
-        if (stRes.ok && Array.isArray(stData.standings)) {
-          setSelectedStandings(stData.standings);
+    Promise.all([
+      fetch(`/api/standings?tournamentId=${selectedCompetition.id}`).then((r) =>
+        r.json().then((d) => ({ ok: r.ok, d }))
+      ),
+      fetch(`/api/tournaments/${selectedCompetition.id}/participants`).then((r) =>
+        r.json().then((d) => ({ ok: r.ok, d }))
+      ),
+    ])
+      .then(([stRes, pRes]) => {
+        if (!active) return;
+        if (stRes.ok && Array.isArray(stRes.d.standings)) {
+          setSelectedStandings(stRes.d.standings);
         }
-        const pData = await pRes.json();
-        if (pRes.ok && Array.isArray(pData.participants)) {
+        if (pRes.ok && Array.isArray(pRes.d.participants)) {
           setSelectedRoster(
-            pData.participants.filter(
-              (p: any) => p.status !== 'PENDING_APPROVAL' && p.status !== 'REJECTED'
+            (pRes.d.participants as RosterParticipantItem[]).filter(
+              (p) => p.status !== 'PENDING_APPROVAL' && p.status !== 'REJECTED'
             )
           );
         }
-      } catch (e) {
-        console.error('Failed to load competition details:', e);
-      }
-    };
+      })
+      .catch((e) => console.error('Failed to load competition details:', e));
 
-    loadCompetitionDetails();
+    return () => {
+      active = false;
+    };
   }, [selectedCompetition]);
 
   const completedTournament = useMemo(
@@ -336,7 +343,8 @@ export default function HomePage() {
     });
   }, [tournaments, competitionFilter]);
 
-  const handleAuthSuccess = (user: any) => {
+  const handleAuthSuccess = (userData: Record<string, unknown>) => {
+    const user = userData as unknown as User;
     setCurrentUser(user);
     setUsersList((prev) => {
       if (prev.some((u) => u.id === user.id)) return prev;
@@ -390,8 +398,8 @@ export default function HomePage() {
         setRegistrationSuccess(null);
         setRegisterModalTournament(null);
       }, 3000);
-    } catch (err: any) {
-      setRegistrationSuccess(`Error: ${err.message}`);
+    } catch (err: unknown) {
+      setRegistrationSuccess(`Error: ${err instanceof Error ? err.message : 'Request failed'}`);
     }
   };
 
@@ -1759,7 +1767,7 @@ export default function HomePage() {
               {competitionTab === 'roster' && (
                 <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
                   {selectedRoster.length > 0 ? (
-                    selectedRoster.map((p: any, idx: number) => (
+                    selectedRoster.map((p: RosterParticipantItem, idx: number) => (
                       <div
                         key={p.id}
                         className="p-4 rounded-lg border border-border bg-card flex items-center justify-between"
@@ -2227,7 +2235,9 @@ export default function HomePage() {
                   <CheckCircle2 className="w-4 h-4" /> Official Result Recorded
                 </div>
                 {activeMatchModal.notes && (
-                  <div className="text-muted-foreground italic">&quot;{activeMatchModal.notes}&quot;</div>
+                  <div className="text-muted-foreground italic">
+                    &quot;{activeMatchModal.notes.replace(/\s*\[PK_WINNER:\d+\]/g, '').trim() || 'Decided on penalties'}&quot;
+                  </div>
                 )}
               </div>
             ) : (

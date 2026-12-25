@@ -1,24 +1,32 @@
 import { NextResponse } from 'next/server';
 import { db } from '@/prisma/db';
+import { requireAdminSession } from '@/lib/admin-session';
 
 export async function GET(request: Request) {
   try {
     const { searchParams } = new URL(request.url);
     const tournamentId = searchParams.get('tournamentId');
 
-    const announcements = await db.orm.public.Announcement.all();
     if (tournamentId) {
       const tId = parseInt(tournamentId, 10);
-      return NextResponse.json({ announcements: announcements.filter((a) => a.tournamentId === tId) });
+      if (!isNaN(tId)) {
+        const announcements = await db.orm.public.Announcement.where({ tournamentId: tId }).all();
+        return NextResponse.json({ announcements });
+      }
     }
 
+    const announcements = await db.orm.public.Announcement.all();
     return NextResponse.json({ announcements });
-  } catch (error: any) {
-    return NextResponse.json({ error: error.message }, { status: 500 });
+  } catch (error: unknown) {
+    const message = error instanceof Error ? error.message : 'Failed to load announcements';
+    return NextResponse.json({ error: message }, { status: 500 });
   }
 }
 
 export async function POST(request: Request) {
+  const { errorResponse } = requireAdminSession(request);
+  if (errorResponse) return errorResponse;
+
   try {
     const body = await request.json();
     const tournamentId = Number(body.tournamentId);
@@ -36,12 +44,16 @@ export async function POST(request: Request) {
     });
 
     return NextResponse.json({ announcement }, { status: 201 });
-  } catch (error: any) {
-    return NextResponse.json({ error: error.message }, { status: 500 });
+  } catch (error: unknown) {
+    const message = error instanceof Error ? error.message : 'Failed to publish announcement';
+    return NextResponse.json({ error: message }, { status: 500 });
   }
 }
 
 export async function DELETE(request: Request) {
+  const { errorResponse } = requireAdminSession(request);
+  if (errorResponse) return errorResponse;
+
   try {
     const { searchParams } = new URL(request.url);
     const id = searchParams.get('id');
@@ -51,7 +63,8 @@ export async function DELETE(request: Request) {
 
     await db.orm.public.Announcement.where({ id: parseInt(id, 10) }).delete();
     return NextResponse.json({ success: true });
-  } catch (error: any) {
-    return NextResponse.json({ error: error.message }, { status: 500 });
+  } catch (error: unknown) {
+    const message = error instanceof Error ? error.message : 'Failed to delete announcement';
+    return NextResponse.json({ error: message }, { status: 500 });
   }
 }

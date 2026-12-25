@@ -17,11 +17,12 @@ export async function GET() {
       },
       timestamp: new Date().toISOString(),
     });
-  } catch (error: any) {
+  } catch (error: unknown) {
+    const message = error instanceof Error ? error.message : 'Failed to query Neon PostgreSQL';
     return NextResponse.json(
       {
         status: 'error',
-        message: error.message || 'Failed to query Neon PostgreSQL',
+        message,
       },
       { status: 500 }
     );

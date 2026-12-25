@@ -24,7 +24,7 @@ interface AuthModalProps {
   isOpen: boolean;
   initialMode?: 'login' | 'register';
   onClose: () => void;
-  onSuccess: (user: any) => void;
+  onSuccess: (user: Record<string, unknown>) => void;
 }
 
 export function AuthModal({
@@ -93,8 +93,8 @@ export function AuthModal({
         onSuccess(data.user);
         onClose();
       }, 700);
-    } catch (err: any) {
-      setErrorMsg(err.message);
+    } catch (err: unknown) {
+      setErrorMsg(err instanceof Error ? err.message : 'Failed to create player profile');
     } finally {
       setLoading(false);
     }
@@ -130,8 +130,8 @@ export function AuthModal({
         onSuccess(data.user);
         onClose();
       }, 600);
-    } catch (err: any) {
-      setErrorMsg(err.message);
+    } catch (err: unknown) {
+      setErrorMsg(err instanceof Error ? err.message : 'Sign in failed');
     } finally {
       setLoading(false);
     }

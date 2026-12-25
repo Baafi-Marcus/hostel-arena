@@ -1,38 +1,29 @@
 import { NextResponse } from 'next/server';
 import { db } from '@/prisma/db';
-import { recomputeCompetitionStandings } from '@/lib/standings-helper';
+import { sortStandingRows } from '@/lib/standings-helper';
+import { parseCompetitionRules } from '@/lib/tournament-engine';
 
 export async function GET(request: Request) {
   try {
     const { searchParams } = new URL(request.url);
     const tournamentIdParam = searchParams.get('tournamentId');
+    const tId = tournamentIdParam ? parseInt(tournamentIdParam, 10) : NaN;
+    const hasFilter = !isNaN(tId);
 
-    if (tournamentIdParam) {
-      const tId = parseInt(tournamentIdParam, 10);
-      if (!isNaN(tId)) {
-        // Ensure standings reflect latest match results
-        await recomputeCompetitionStandings(tId);
-      }
-    }
-
-    const allStandings = await db.orm.public.Standing.all();
-    const allParticipants = await db.orm.public.TournamentParticipant.all();
-    const allUsers = await db.orm.public.User.all();
-    const allMatches = await db.orm.public.Match.all();
+    const [filteredStandings, participants, allUsers, matches, tournament] = await Promise.all([
+      hasFilter ? db.orm.public.Standing.where({ tournamentId: tId }).all() : db.orm.public.Standing.all(),
+      hasFilter
+        ? db.orm.public.TournamentParticipant.where({ tournamentId: tId }).all()
+        : db.orm.public.TournamentParticipant.all(),
+      db.orm.public.User.all(),
+      hasFilter ? db.orm.public.Match.where({ tournamentId: tId }).all() : db.orm.public.Match.all(),
+      hasFilter ? db.orm.public.Tournament.where({ id: tId }).first() : Promise.resolve(null),
+    ]);
 
     const userMap = new Map(allUsers.map((u) => [u.id, u]));
-    const partMap = new Map(allParticipants.map((p) => [p.id, p]));
+    const partMap = new Map(participants.map((p) => [p.id, p]));
 
-    let filtered = allStandings;
-    if (tournamentIdParam) {
-      const tId = parseInt(tournamentIdParam, 10);
-      if (!isNaN(tId)) {
-        filtered = filtered.filter((s) => s.tournamentId === tId);
-      }
-    }
-
-    // Build recent form (last 5 completed matches) per participant
-    const completedMatches = allMatches
+    const completedMatches = matches
       .filter((m) => m.status === 'COMPLETED' && m.homeScore !== null && m.awayScore !== null)
       .sort((a, b) => a.id - b.id);
 
@@ -52,26 +43,31 @@ export async function GET(request: Request) {
       formByParticipant.set(m.awayParticipantId, af.slice(-5));
     }
 
-    const enriched = filtered
-      .map((s) => {
-        const part = partMap.get(s.participantId);
-        const user = part ? userMap.get(part.userId) : null;
-        return {
-          ...s,
-          participantName: user?.name || `Player #${s.participantId}`,
-          username: user?.username || '',
-          teamName: part?.teamName || 'Unassigned',
-          form: formByParticipant.get(s.participantId) || [],
-        };
-      })
-      .sort((a, b) => {
-        if (b.points !== a.points) return b.points - a.points;
-        if (b.goalDifference !== a.goalDifference) return b.goalDifference - a.goalDifference;
-        return b.goalsFor - a.goalsFor;
-      });
+    const enriched = filteredStandings.map((s) => {
+      const part = partMap.get(s.participantId);
+      const user = part ? userMap.get(part.userId) : null;
+      return {
+        ...s,
+        participantName: user?.name || `Player #${s.participantId}`,
+        username: user?.username || '',
+        teamName: part?.teamName || 'Unassigned',
+        form: formByParticipant.get(s.participantId) || [],
+      };
+    });
 
-    return NextResponse.json({ standings: enriched });
-  } catch (error: any) {
-    return NextResponse.json({ error: error.message }, { status: 500 });
+    const rules = parseCompetitionRules(tournament?.rules);
+    const sorted = sortStandingRows(
+      enriched,
+      completedMatches,
+      rules.tiebreaker || 'GD_THEN_GF',
+      rules.pointsWin ?? 3,
+      rules.pointsDraw ?? 1,
+      rules.pointsLoss ?? 0
+    );
+
+    return NextResponse.json({ standings: sorted });
+  } catch (error: unknown) {
+    const message = error instanceof Error ? error.message : 'Failed to load standings';
+    return NextResponse.json({ error: message }, { status: 500 });
   }
 }

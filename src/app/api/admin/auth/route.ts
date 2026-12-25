@@ -1,37 +1,48 @@
 import { NextResponse } from 'next/server';
 import { db } from '@/prisma/db';
 import crypto from 'crypto';
+import {
+  attachAdminCookie,
+  clearAdminCookie,
+  getAdminSessionFromRequest,
+} from '@/lib/admin-session';
 
 function hashCode(code: string): string {
   return crypto.createHash('sha256').update(code.trim()).digest('hex');
 }
 
-export async function GET() {
+function isAdminPasscodeConfigured(adminUser: { bio?: string | null } | null): boolean {
+  if (!adminUser?.bio) return false;
+  try {
+    const parsed = JSON.parse(adminUser.bio);
+    return Boolean(parsed && (parsed.adminCode || parsed.pwd));
+  } catch {
+    return false;
+  }
+}
+
+export async function GET(request: Request) {
   try {
     const adminUser = await db.orm.public.User.where({ role: 'ADMIN' }).first();
-    if (!adminUser) {
-      return NextResponse.json({ isSetup: false, message: 'No admin record found.' });
-    }
-
-    let isSetup = false;
-    if (adminUser.bio) {
-      try {
-        const parsed = JSON.parse(adminUser.bio);
-        if (parsed && (parsed.adminCode || parsed.pwd)) {
-          isSetup = true;
-        }
-      } catch {
-        // Plain text bio
-      }
-    }
+    const isSetup = isAdminPasscodeConfigured(adminUser);
+    const session = getAdminSessionFromRequest(request);
 
     return NextResponse.json({
       isSetup,
-      adminName: adminUser.name,
+      adminName: adminUser?.name || null,
+      admin: session
+        ? {
+            id: session.id,
+            name: session.name,
+            username: session.username,
+            role: 'ADMIN',
+          }
+        : null,
     });
-  } catch (error: any) {
+  } catch (error: unknown) {
+    const message = error instanceof Error ? error.message : 'Admin status error';
     console.error('Admin status check error:', error);
-    return NextResponse.json({ error: error.message }, { status: 500 });
+    return NextResponse.json({ error: message }, { status: 500 });
   }
 }
 
@@ -39,6 +50,11 @@ export async function POST(request: Request) {
   try {
     const body = await request.json();
     const { action, adminCode, adminName } = body;
+
+    if (action === 'logout') {
+      const res = NextResponse.json({ success: true, message: 'Admin session locked.' });
+      return clearAdminCookie(res, request);
+    }
 
     if (!adminCode?.trim()) {
       return NextResponse.json({ error: 'Admin security code is required.' }, { status: 400 });
@@ -48,6 +64,13 @@ export async function POST(request: Request) {
 
     if (action === 'setup') {
       let admin = await db.orm.public.User.where({ role: 'ADMIN' }).first();
+      if (isAdminPasscodeConfigured(admin)) {
+        return NextResponse.json(
+          { error: 'An admin security code is already configured. Please sign in instead.' },
+          { status: 403 }
+        );
+      }
+
       if (!admin) {
         admin = await db.orm.public.User.create({
           name: adminName?.trim() || 'Arena Director',
@@ -58,11 +81,13 @@ export async function POST(request: Request) {
         });
       }
 
-      let meta: Record<string, any> = {};
+      let meta: Record<string, unknown> = {};
       if (admin.bio) {
         try {
           meta = JSON.parse(admin.bio);
-        } catch {}
+        } catch {
+          // ignore plain text bio
+        }
       }
       meta.adminCode = hashed;
       meta.pwd = hashed;
@@ -70,26 +95,29 @@ export async function POST(request: Request) {
         meta.displayName = adminName.trim();
       }
 
+      const finalName = adminName?.trim() || admin.name;
       await db.orm.public.User.where({ id: admin.id }).update({
         bio: JSON.stringify(meta),
-        ...(adminName?.trim() ? { name: adminName.trim() } : {}),
+        ...(adminName?.trim() ? { name: finalName } : {}),
       });
 
-      return NextResponse.json({
+      const adminInfo = {
+        id: admin.id,
+        name: finalName,
+        role: 'ADMIN' as const,
+        username: admin.username,
+      };
+      const res = NextResponse.json({
         success: true,
         message: 'Admin security code successfully initialized.',
-        admin: {
-          id: admin.id,
-          name: adminName?.trim() || admin.name,
-          role: 'ADMIN',
-          username: admin.username,
-        },
+        admin: adminInfo,
       });
+      return attachAdminCookie(res, adminInfo, request);
     }
 
     if (action === 'login') {
       const admins = await db.orm.public.User.where({ role: 'ADMIN' }).all();
-      let matchedAdmin: any = null;
+      let matchedAdmin: (typeof admins)[number] | null = null;
 
       for (const a of admins) {
         if (a.bio) {
@@ -99,7 +127,9 @@ export async function POST(request: Request) {
               matchedAdmin = a;
               break;
             }
-          } catch {}
+          } catch {
+            // ignore non-json bio
+          }
         }
       }
 
@@ -110,21 +140,29 @@ export async function POST(request: Request) {
         );
       }
 
-      return NextResponse.json({
+      const adminInfo = {
+        id: matchedAdmin.id,
+        name: matchedAdmin.name,
+        role: 'ADMIN' as const,
+        username: matchedAdmin.username,
+      };
+      const res = NextResponse.json({
         success: true,
         message: 'Access granted.',
-        admin: {
-          id: matchedAdmin.id,
-          name: matchedAdmin.name,
-          role: 'ADMIN',
-          username: matchedAdmin.username,
-        },
+        admin: adminInfo,
       });
+      return attachAdminCookie(res, adminInfo, request);
     }
 
     return NextResponse.json({ error: 'Invalid action specified.' }, { status: 400 });
-  } catch (error: any) {
+  } catch (error: unknown) {
+    const message = error instanceof Error ? error.message : 'Admin auth error';
     console.error('Admin auth error:', error);
-    return NextResponse.json({ error: error.message }, { status: 500 });
+    return NextResponse.json({ error: message }, { status: 500 });
   }
+}
+
+export async function DELETE(request: Request) {
+  const res = NextResponse.json({ success: true, message: 'Admin session locked.' });
+  return clearAdminCookie(res, request);
 }

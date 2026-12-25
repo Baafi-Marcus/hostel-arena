@@ -1,22 +1,24 @@
 import { NextResponse } from 'next/server';
 import { db } from '@/prisma/db';
+import { requireAdminSession } from '@/lib/admin-session';
 
 export async function GET(request: Request) {
   try {
     const { searchParams } = new URL(request.url);
     const includeAdmin = searchParams.get('includeAdmin') === 'true';
-    const allUsers = await db.orm.public.User.all();
-    const allParticipants = await db.orm.public.TournamentParticipant.all();
-    const allMatches = await db.orm.public.Match.all();
-    const allTournaments = await db.orm.public.Tournament.all();
+
+    const [allUsers, allParticipants, allMatches, allTournaments] = await Promise.all([
+      db.orm.public.User.all(),
+      db.orm.public.TournamentParticipant.all(),
+      db.orm.public.Match.all(),
+      db.orm.public.Tournament.all(),
+    ]);
 
     const users = includeAdmin ? allUsers : allUsers.filter((u) => u.role !== 'ADMIN');
 
-    // Map participantId -> userId
     const partToUser = new Map(allParticipants.map((p) => [p.id, p.userId]));
     const tourneyMap = new Map(allTournaments.map((t) => [t.id, t]));
 
-    // Build real stats per user from COMPLETED matches
     const statsByUser = new Map<
       number,
       {
@@ -91,7 +93,6 @@ export async function GET(request: Request) {
       }
     }
 
-    // Count explicit WINNER participant badges if not already counted via Final
     for (const p of allParticipants) {
       if (p.status === 'WINNER') {
         const st = ensureStats(p.userId);
@@ -113,7 +114,6 @@ export async function GET(request: Request) {
         id: u.id,
         name: u.name,
         username: u.username,
-        email: u.email,
         role: u.role,
         avatarUrl: u.avatarUrl,
         favoriteTeam,
@@ -123,12 +123,16 @@ export async function GET(request: Request) {
     });
 
     return NextResponse.json({ users: sanitized });
-  } catch (error: any) {
-    return NextResponse.json({ error: error.message }, { status: 500 });
+  } catch (error: unknown) {
+    const message = error instanceof Error ? error.message : 'Failed to fetch players';
+    return NextResponse.json({ error: message }, { status: 500 });
   }
 }
 
 export async function POST(request: Request) {
+  const { errorResponse } = requireAdminSession(request);
+  if (errorResponse) return errorResponse;
+
   try {
     const body = await request.json();
     const cleanName = body.name?.trim();
@@ -140,11 +144,12 @@ export async function POST(request: Request) {
     const existingUsernames = new Set(allUsers.map((u) => u.username.toLowerCase()));
     const existingEmails = new Set(allUsers.map((u) => u.email.toLowerCase()));
 
-    const baseRaw = (body.username || cleanName)
-      .trim()
-      .toLowerCase()
-      .replace(/[^a-z0-9_]+/g, '_')
-      .replace(/^_+|_+$/g, '') || 'player';
+    const baseRaw =
+      (body.username || cleanName)
+        .trim()
+        .toLowerCase()
+        .replace(/[^a-z0-9_]+/g, '_')
+        .replace(/^_+|_+$/g, '') || 'player';
 
     let uniqueUsername = baseRaw;
     let idx = 2;
@@ -171,7 +176,8 @@ export async function POST(request: Request) {
     });
 
     return NextResponse.json({ user: newUser }, { status: 201 });
-  } catch (error: any) {
-    return NextResponse.json({ error: error.message }, { status: 400 });
+  } catch (error: unknown) {
+    const message = error instanceof Error ? error.message : 'Failed to create player';
+    return NextResponse.json({ error: message }, { status: 400 });
   }
 }

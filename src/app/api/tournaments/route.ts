@@ -1,12 +1,15 @@
 import { NextResponse } from 'next/server';
 import { db } from '@/prisma/db';
 import { isLeagueFormat } from '@/lib/tournament-engine';
+import { requireAdminSession } from '@/lib/admin-session';
 
 export async function GET() {
   try {
-    const tournaments = await db.orm.public.Tournament.all();
-    const participants = await db.orm.public.TournamentParticipant.all();
-    const matches = await db.orm.public.Match.all();
+    const [tournaments, participants, matches] = await Promise.all([
+      db.orm.public.Tournament.all(),
+      db.orm.public.TournamentParticipant.all(),
+      db.orm.public.Match.all(),
+    ]);
 
     const enriched = tournaments.map((t) => {
       const tourneyParticipants = participants.filter((p) => p.tournamentId === t.id);
@@ -30,12 +33,16 @@ export async function GET() {
     });
 
     return NextResponse.json({ tournaments: enriched });
-  } catch (error: any) {
-    return NextResponse.json({ error: error.message }, { status: 500 });
+  } catch (error: unknown) {
+    const message = error instanceof Error ? error.message : 'Failed to fetch competitions';
+    return NextResponse.json({ error: message }, { status: 500 });
   }
 }
 
 export async function POST(request: Request) {
+  const { session, errorResponse } = requireAdminSession(request);
+  if (errorResponse) return errorResponse;
+
   try {
     const body = await request.json();
     const title = body.title?.trim();
@@ -57,24 +64,21 @@ export async function POST(request: Request) {
       ? body.status
       : 'DRAFT';
 
-    // Ensure valid adminId FK in User table
-    let adminId = Number(body.adminId);
-    let adminUser = adminId ? await db.orm.public.User.where({ id: adminId }).first() : null;
+    let adminUser = await db.orm.public.User.where({ id: session.id }).first();
     if (!adminUser) {
       adminUser = await db.orm.public.User.where({ role: 'ADMIN' }).first();
     }
     if (!adminUser) {
       adminUser = await db.orm.public.User.create({
-        name: 'Arena Director',
+        name: session.name || 'Arena Director',
         username: 'arena_admin',
         email: 'admin@footyarena.gg',
         role: 'ADMIN',
         eloRating: 1500,
       });
     }
-    adminId = adminUser.id;
 
-    let rulesObj: Record<string, any> = {};
+    let rulesObj: Record<string, unknown> = {};
     if (typeof body.rules === 'object' && body.rules !== null) {
       rulesObj = { ...body.rules };
     } else if (typeof body.rules === 'string' && body.rules.trim()) {
@@ -99,7 +103,7 @@ export async function POST(request: Request) {
       prizePool,
       rules: JSON.stringify(rulesObj),
       bannerUrl,
-      adminId,
+      adminId: adminUser.id,
     });
 
     return NextResponse.json(
@@ -111,7 +115,8 @@ export async function POST(request: Request) {
       },
       { status: 201 }
     );
-  } catch (error: any) {
-    return NextResponse.json({ error: error.message }, { status: 500 });
+  } catch (error: unknown) {
+    const message = error instanceof Error ? error.message : 'Failed to create competition';
+    return NextResponse.json({ error: message }, { status: 500 });
   }
 }

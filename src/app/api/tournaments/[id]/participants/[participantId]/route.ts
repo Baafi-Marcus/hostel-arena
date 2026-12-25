@@ -1,10 +1,14 @@
 import { NextResponse } from 'next/server';
 import { db } from '@/prisma/db';
+import { requireAdminSession } from '@/lib/admin-session';
 
 export async function PATCH(
   request: Request,
   { params }: { params: Promise<{ id: string; participantId: string }> }
 ) {
+  const { errorResponse } = requireAdminSession(request);
+  if (errorResponse) return errorResponse;
+
   try {
     const { participantId } = await params;
     const pId = parseInt(participantId, 10);
@@ -18,7 +22,7 @@ export async function PATCH(
     }
 
     const body = await request.json();
-    const updateData: any = {};
+    const updateData: Record<string, unknown> = {};
 
     if (body.status !== undefined) updateData.status = body.status;
     if (body.teamName !== undefined) updateData.teamName = body.teamName;
@@ -26,9 +30,11 @@ export async function PATCH(
     if (body.seed !== undefined) updateData.seed = body.seed !== null ? Number(body.seed) : null;
     if (body.groupName !== undefined) updateData.groupName = body.groupName;
 
-    const updated = await db.orm.public.TournamentParticipant.where({ id: pId }).update(updateData);
+    const [updated, tournament] = await Promise.all([
+      db.orm.public.TournamentParticipant.where({ id: pId }).update(updateData),
+      db.orm.public.Tournament.where({ id: participant.tournamentId }).first(),
+    ]);
 
-    const tournament = await db.orm.public.Tournament.where({ id: participant.tournamentId }).first();
     if (body.status === 'APPROVED') {
       await db.orm.public.Notification.create({
         userId: participant.userId,
@@ -48,8 +54,9 @@ export async function PATCH(
     }
 
     return NextResponse.json({ participant: updated });
-  } catch (error: any) {
-    return NextResponse.json({ error: error.message }, { status: 500 });
+  } catch (error: unknown) {
+    const message = error instanceof Error ? error.message : 'Failed to update participant';
+    return NextResponse.json({ error: message }, { status: 500 });
   }
 }
 
@@ -57,6 +64,9 @@ export async function DELETE(
   request: Request,
   { params }: { params: Promise<{ id: string; participantId: string }> }
 ) {
+  const { errorResponse } = requireAdminSession(request);
+  if (errorResponse) return errorResponse;
+
   try {
     const { participantId } = await params;
     const pId = parseInt(participantId, 10);
@@ -64,30 +74,33 @@ export async function DELETE(
       return NextResponse.json({ error: 'Invalid participant ID' }, { status: 400 });
     }
 
-    const allMatches = await db.orm.public.Match.all();
+    const [allMatches, allDisputes, allStandings] = await Promise.all([
+      db.orm.public.Match.all(),
+      db.orm.public.MatchDispute.all(),
+      db.orm.public.Standing.where({ participantId: pId }).all(),
+    ]);
+
     const involvedMatches = allMatches.filter(
       (m) => m.homeParticipantId === pId || m.awayParticipantId === pId
     );
     const involvedMatchIds = new Set(involvedMatches.map((m) => m.id));
 
-    const allDisputes = await db.orm.public.MatchDispute.all();
-    for (const d of allDisputes.filter((d) => involvedMatchIds.has(d.matchId))) {
-      await db.orm.public.MatchDispute.where({ id: d.id }).delete();
-    }
+    await Promise.all(
+      allDisputes
+        .filter((d) => involvedMatchIds.has(d.matchId))
+        .map((d) => db.orm.public.MatchDispute.where({ id: d.id }).delete())
+    );
 
-    for (const m of involvedMatches) {
-      await db.orm.public.Match.where({ id: m.id }).delete();
-    }
-
-    const allStandings = await db.orm.public.Standing.all();
-    for (const s of allStandings.filter((s) => s.participantId === pId)) {
-      await db.orm.public.Standing.where({ id: s.id }).delete();
-    }
+    await Promise.all([
+      ...involvedMatches.map((m) => db.orm.public.Match.where({ id: m.id }).delete()),
+      ...allStandings.map((s) => db.orm.public.Standing.where({ id: s.id }).delete()),
+    ]);
 
     await db.orm.public.TournamentParticipant.where({ id: pId }).delete();
 
     return NextResponse.json({ success: true, message: 'Participant removed' });
-  } catch (error: any) {
-    return NextResponse.json({ error: error.message }, { status: 500 });
+  } catch (error: unknown) {
+    const message = error instanceof Error ? error.message : 'Failed to remove participant';
+    return NextResponse.json({ error: message }, { status: 500 });
   }
 }

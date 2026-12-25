@@ -1,22 +1,16 @@
 'use client';
 
 import React, { useState } from 'react';
-import {
-  Trophy,
-  PlusCircle,
-  Edit,
-  Trash2,
-  UserPlus,
-  Layers,
-} from 'lucide-react';
+import { Trophy, PlusCircle, Edit, Trash2, UserPlus, Layers } from 'lucide-react';
 import { isLeagueFormat, parseCompetitionRules } from '@/lib/tournament-engine';
+import { Tournament } from '@/types';
 
 interface TournamentManagerTabProps {
-  tournaments: any[];
+  tournaments: Tournament[];
   onOpenCreate: (type?: 'TOURNAMENT' | 'LEAGUE') => void;
-  onOpenEdit: (tournament: any) => void;
+  onOpenEdit: (tournament: Tournament) => void;
   onOpenReview: (tournamentId: number) => void;
-  onSelectTournament: (tournament: any) => void;
+  onSelectTournament: (tournament: Tournament) => void;
   onDeleteTournament: (tournamentId: number) => void;
 }
 
@@ -37,7 +31,7 @@ export function TournamentManagerTab({
     return true;
   });
 
-  const handleDeleteClick = async (t: any) => {
+  const handleDeleteClick = async (t: Tournament) => {
     if (!confirm(`Delete "${t.title}" and all its players/fixtures?`)) return;
     const res = await fetch(`/api/tournaments/${t.id}`, { method: 'DELETE' });
     if (res.ok) {
@@ -196,7 +190,7 @@ export function TournamentManagerTab({
                         {t.approvedParticipantsCount || t.currentParticipantsCount || 0} / {t.maxParticipants} Players
                       </strong>
                     </div>
-                    {t.pendingParticipantsCount > 0 && (
+                    {(t.pendingParticipantsCount ?? 0) > 0 && (
                       <div className="flex justify-between text-amber-400 font-bold">
                         <span>Pending Review:</span>
                         <span>{t.pendingParticipantsCount} request(s)</span>
@@ -225,7 +219,7 @@ export function TournamentManagerTab({
                   >
                     <UserPlus className="w-3.5 h-3.5" />
                     Add / Manage Players
-                    {t.pendingParticipantsCount > 0 && (
+                    {(t.pendingParticipantsCount ?? 0) > 0 && (
                       <span className="ml-1 px-1.5 py-0.2 rounded-full text-[10px] bg-amber-400 text-black font-extrabold">
                         {t.pendingParticipantsCount}
                       </span>

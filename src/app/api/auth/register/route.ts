@@ -48,7 +48,7 @@ export async function POST(request: Request) {
       generatedEmail = `${finalUsername}_${eIdx++}@footyarena.gg`;
     }
 
-    const meta: Record<string, any> = {
+    const meta: Record<string, unknown> = {
       team: favoriteTeam?.trim() || null,
       termsAccepted: Boolean(termsAccepted),
     };
@@ -86,8 +86,9 @@ export async function POST(request: Request) {
       },
       { status: 201 }
     );
-  } catch (error: any) {
+  } catch (error: unknown) {
+    const message = error instanceof Error ? error.message : 'Failed to create profile';
     console.error('Registration error:', error);
-    return NextResponse.json({ error: error.message || 'Failed to create profile' }, { status: 500 });
+    return NextResponse.json({ error: message }, { status: 500 });
   }
 }

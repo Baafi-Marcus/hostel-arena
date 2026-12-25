@@ -18,6 +18,7 @@ import {
   UserPlus,
   PlusCircle,
   Layers,
+  Users,
   X,
 } from 'lucide-react';
 import { TournamentCreateModal } from '@/components/TournamentCreateModal';
@@ -25,12 +26,20 @@ import { TournamentEditModal } from '@/components/TournamentEditModal';
 import { ApplicantReviewQueue } from '@/components/ApplicantReviewQueue';
 import { TournamentManagerTab } from '@/components/TournamentManagerTab';
 import { MatchesManagerTab } from '@/components/MatchesManagerTab';
+import { PlayersManagerTab } from '@/components/PlayersManagerTab';
 import { isLeagueFormat } from '@/lib/tournament-engine';
 import { Match, Tournament, User } from '@/types';
 import { cn } from '@/lib/utils';
 
+interface AdminSessionUser {
+  id: number;
+  name: string;
+  username: string;
+  role: string;
+}
+
 export default function AdminPage() {
-  const [adminUser, setAdminUser] = useState<any>(null);
+  const [adminUser, setAdminUser] = useState<AdminSessionUser | null>(null);
   const [isSetup, setIsSetup] = useState<boolean | null>(null);
   const [checkingStatus, setCheckingStatus] = useState(true);
 
@@ -43,38 +52,42 @@ export default function AdminPage() {
   const [successMsg, setSuccessMsg] = useState<string | null>(null);
 
   const [sidebarTab, setSidebarTab] = useState<
-    'overview' | 'disputes' | 'pending' | 'approvals' | 'tournaments' | 'fixtures'
+    'overview' | 'disputes' | 'pending' | 'approvals' | 'tournaments' | 'fixtures' | 'players'
   >('overview');
   const [tournaments, setTournaments] = useState<Tournament[]>([]);
   const [matches, setMatches] = useState<Match[]>([]);
   const [usersList, setUsersList] = useState<User[]>([]);
   const [activeTournamentId, setActiveTournamentId] = useState<number>(1);
-  const [editingTournament, setEditingTournament] = useState<any>(null);
+  const [editingTournament, setEditingTournament] = useState<Tournament | null>(null);
   const [isCreateModalOpen, setIsCreateModalOpen] = useState(false);
   const [createInitialType, setCreateInitialType] = useState<'TOURNAMENT' | 'LEAGUE'>('TOURNAMENT');
 
-  const [scoreModalMatch, setScoreModalMatch] = useState<any>(null);
+  const [scoreModalMatch, setScoreModalMatch] = useState<Match | null>(null);
   const [modalHomeScore, setModalHomeScore] = useState<number>(0);
   const [modalAwayScore, setModalAwayScore] = useState<number>(0);
   const [modalStatus, setModalStatus] = useState<string>('COMPLETED');
   const [modalNotes, setModalNotes] = useState<string>('');
+  const [modalPkWinnerId, setModalPkWinnerId] = useState<number | ''>('');
   const [savingScore, setSavingScore] = useState(false);
 
-  const checkAdminStatus = async () => {
-    try {
-      setCheckingStatus(true);
-      const res = await fetch('/api/admin/auth');
-      const data = await res.json();
-      setIsSetup(Boolean(data.isSetup));
-    } catch {
-      setErrorMsg('Failed to check administrative security status.');
-    } finally {
-      setCheckingStatus(false);
-    }
-  };
-
   useEffect(() => {
-    checkAdminStatus();
+    let active = true;
+    fetch('/api/admin/auth')
+      .then((res) => res.json())
+      .then((data) => {
+        if (!active) return;
+        setIsSetup(Boolean(data.isSetup));
+        if (data.admin) setAdminUser(data.admin);
+      })
+      .catch(() => {
+        if (active) setErrorMsg('Failed to check administrative security status.');
+      })
+      .finally(() => {
+        if (active) setCheckingStatus(false);
+      });
+    return () => {
+      active = false;
+    };
   }, []);
 
   const fetchAdminData = async () => {
@@ -89,7 +102,7 @@ export default function AdminPage() {
         setTournaments(tRes.tournaments);
         if (tRes.tournaments.length > 0) {
           setActiveTournamentId((prev) =>
-            tRes.tournaments.some((t: any) => t.id === prev) ? prev : tRes.tournaments[0].id
+            tRes.tournaments.some((t: Tournament) => t.id === prev) ? prev : tRes.tournaments[0].id
           );
         }
       }
@@ -101,9 +114,30 @@ export default function AdminPage() {
   };
 
   useEffect(() => {
-    if (adminUser) {
-      fetchAdminData();
-    }
+    if (!adminUser) return;
+    let active = true;
+    Promise.all([
+      fetch('/api/tournaments').then((r) => r.json()),
+      fetch('/api/matches').then((r) => r.json()),
+      fetch('/api/users').then((r) => r.json()),
+    ])
+      .then(([tRes, mRes, uRes]) => {
+        if (!active) return;
+        if (tRes.tournaments) {
+          setTournaments(tRes.tournaments);
+          if (tRes.tournaments.length > 0) {
+            setActiveTournamentId((prev) =>
+              tRes.tournaments.some((t: Tournament) => t.id === prev) ? prev : tRes.tournaments[0].id
+            );
+          }
+        }
+        if (mRes.matches) setMatches(mRes.matches);
+        if (uRes.users) setUsersList(uRes.users);
+      })
+      .catch((e) => console.error('Failed to load admin data:', e));
+    return () => {
+      active = false;
+    };
   }, [adminUser]);
 
   const handleSetup = async (e: React.FormEvent) => {
@@ -138,9 +172,9 @@ export default function AdminPage() {
       setTimeout(() => {
         setAdminUser(data.admin);
         setIsSetup(true);
-      }, 800);
-    } catch (err: any) {
-      setErrorMsg(err.message);
+      }, 600);
+    } catch (err: unknown) {
+      setErrorMsg(err instanceof Error ? err.message : 'Failed to initialize');
     } finally {
       setLoading(false);
     }
@@ -167,21 +201,22 @@ export default function AdminPage() {
       setSuccessMsg('Access granted. Unlocking Command Center...');
       setTimeout(() => {
         setAdminUser(data.admin);
-      }, 600);
-    } catch (err: any) {
-      setErrorMsg(err.message);
+      }, 400);
+    } catch (err: unknown) {
+      setErrorMsg(err instanceof Error ? err.message : 'Login failed');
     } finally {
       setLoading(false);
     }
   };
 
-  const handleOpenScoreModal = (match: any) => {
+  const handleOpenScoreModal = (match: Match) => {
     if (!match) return;
     setScoreModalMatch(match);
     setModalHomeScore(match.homeScore !== null && match.homeScore !== undefined ? match.homeScore : 0);
     setModalAwayScore(match.awayScore !== null && match.awayScore !== undefined ? match.awayScore : 0);
     setModalStatus('COMPLETED');
-    setModalNotes(match.notes ?? '');
+    setModalNotes((match.notes ?? '').replace(/\s*\[PK_WINNER:\d+\]/g, '').trim());
+    setModalPkWinnerId('');
   };
 
   const handleSaveScore = async (e: React.FormEvent) => {
@@ -197,6 +232,10 @@ export default function AdminPage() {
           awayScore: Number(modalAwayScore),
           status: modalStatus,
           notes: modalNotes || null,
+          penaltyWinnerParticipantId:
+            Number(modalHomeScore) === Number(modalAwayScore) && modalPkWinnerId !== ''
+              ? Number(modalPkWinnerId)
+              : null,
         }),
       });
       if (res.ok) {
@@ -206,14 +245,19 @@ export default function AdminPage() {
         const err = await res.json();
         alert(err.error || 'Failed to save score');
       }
-    } catch (err: any) {
-      alert(err.message || 'Error recording score');
+    } catch (err: unknown) {
+      alert(err instanceof Error ? err.message : 'Error recording score');
     } finally {
       setSavingScore(false);
     }
   };
 
-  const handleLockSession = () => {
+  const handleLockSession = async () => {
+    try {
+      await fetch('/api/admin/auth', { method: 'DELETE' });
+    } catch {
+      // ignore network errors during lock
+    }
     setAdminUser(null);
     setAdminCode('');
     setConfirmCode('');
@@ -222,14 +266,23 @@ export default function AdminPage() {
   };
 
   const pendingApplicantsCount = tournaments.reduce(
-    (acc, t: any) => acc + (t.pendingParticipantsCount || 0),
+    (acc, t) => acc + (t.pendingParticipantsCount || 0),
     0
   );
   const leaguesCount = tournaments.filter((t) => isLeagueFormat(t.format, t.rules)).length;
   const disputedMatches = matches.filter((m) => m.status === 'DISPUTED');
   const pendingMatches = matches.filter(
-    (m) => (m.status as string) === 'PENDING_VERIFICATION' || (m.status as string) === 'AWAITING_CONFIRMATION'
+    (m) => m.status === 'PENDING_VERIFICATION' || (m.status as string) === 'AWAITING_CONFIRMATION'
   );
+
+  const scoreModalTournament = scoreModalMatch
+    ? tournaments.find((t) => t.id === scoreModalMatch.tournamentId)
+    : null;
+  const isKnockoutDrawModal =
+    Boolean(scoreModalMatch) &&
+    Number(modalHomeScore) === Number(modalAwayScore) &&
+    scoreModalMatch?.stage !== 'Group Stage' &&
+    !isLeagueFormat(scoreModalTournament?.format, scoreModalTournament?.rules);
 
   if (checkingStatus) {
     return (
@@ -481,7 +534,7 @@ export default function AdminPage() {
                 )}
               >
                 <span className="flex items-center gap-2">
-                  <UserPlus className="w-4 h-4" /> Players &amp; Roster
+                  <UserPlus className="w-4 h-4" /> Roster &amp; Draw
                 </span>
                 {pendingApplicantsCount > 0 && (
                   <span className="px-1.5 py-0.5 rounded-full text-[10px] font-extrabold bg-amber-400 text-black">
@@ -503,6 +556,21 @@ export default function AdminPage() {
                   <PlusCircle className="w-4 h-4" /> Fixtures &amp; Scores
                 </span>
                 <span className="text-[10px] opacity-70">{matches.length}</span>
+              </button>
+
+              <button
+                onClick={() => setSidebarTab('players')}
+                className={cn(
+                  'w-full flex items-center justify-between px-3 py-2 rounded-md text-xs font-semibold uppercase tracking-wider transition-colors',
+                  sidebarTab === 'players'
+                    ? 'bg-primary text-primary-foreground font-bold'
+                    : 'text-muted-foreground hover:bg-secondary hover:text-foreground'
+                )}
+              >
+                <span className="flex items-center gap-2">
+                  <Users className="w-4 h-4" /> Players Directory
+                </span>
+                <span className="text-[10px] opacity-70">{usersList.length}</span>
               </button>
 
               <button
@@ -651,13 +719,17 @@ export default function AdminPage() {
 
           {sidebarTab === 'fixtures' && (
             <MatchesManagerTab
-              matches={matches as any}
+              matches={matches}
               tournaments={tournaments}
               activeTournamentId={activeTournamentId}
               onSelectTournament={(id) => setActiveTournamentId(id)}
               onRefreshMatches={fetchAdminData}
               onOpenMatchModal={handleOpenScoreModal}
             />
+          )}
+
+          {sidebarTab === 'players' && (
+            <PlayersManagerTab users={usersList} onRefresh={fetchAdminData} />
           )}
 
           {sidebarTab === 'disputes' && (
@@ -669,10 +741,9 @@ export default function AdminPage() {
                 </div>
               ) : (
                 <MatchesManagerTab
-                  matches={disputedMatches as any}
+                  matches={disputedMatches}
                   tournaments={tournaments}
                   activeTournamentId={activeTournamentId}
-                  onSelectTournament={(id) => setActiveTournamentId(id)}
                   onRefreshMatches={fetchAdminData}
                   onOpenMatchModal={handleOpenScoreModal}
                 />
@@ -689,10 +760,9 @@ export default function AdminPage() {
                 </div>
               ) : (
                 <MatchesManagerTab
-                  matches={pendingMatches as any}
+                  matches={pendingMatches}
                   tournaments={tournaments}
                   activeTournamentId={activeTournamentId}
-                  onSelectTournament={(id) => setActiveTournamentId(id)}
                   onRefreshMatches={fetchAdminData}
                   onOpenMatchModal={handleOpenScoreModal}
                 />
@@ -702,22 +772,26 @@ export default function AdminPage() {
         </main>
       </div>
 
-      <TournamentCreateModal
-        isOpen={isCreateModalOpen}
-        initialType={createInitialType}
-        currentUserId={adminUser?.id || 1}
-        onClose={() => setIsCreateModalOpen(false)}
-        onCreated={async (newT) => {
-          await fetchAdminData();
-          if (newT?.id) {
-            setActiveTournamentId(newT.id);
-            setSidebarTab('approvals');
-          }
-        }}
-      />
+      {isCreateModalOpen && (
+        <TournamentCreateModal
+          key={createInitialType}
+          isOpen={isCreateModalOpen}
+          initialType={createInitialType}
+          currentUserId={adminUser?.id || 1}
+          onClose={() => setIsCreateModalOpen(false)}
+          onCreated={async (newT) => {
+            await fetchAdminData();
+            if (newT?.id) {
+              setActiveTournamentId(newT.id);
+              setSidebarTab('approvals');
+            }
+          }}
+        />
+      )}
 
       {editingTournament && (
         <TournamentEditModal
+          key={editingTournament.id}
           tournament={editingTournament}
           isOpen={Boolean(editingTournament)}
           onClose={() => setEditingTournament(null)}
@@ -771,7 +845,7 @@ export default function AdminPage() {
                       max="99"
                       required
                       value={modalHomeScore}
-                      onChange={(e) => setModalHomeScore(parseInt(e.target.value) || 0)}
+                      onChange={(e) => setModalHomeScore(parseInt(e.target.value, 10) || 0)}
                       className="font-display h-14 w-20 mx-auto rounded-lg bg-card text-center text-3xl font-bold border border-border focus:border-primary focus:outline-none"
                     />
                   </div>
@@ -793,12 +867,35 @@ export default function AdminPage() {
                       max="99"
                       required
                       value={modalAwayScore}
-                      onChange={(e) => setModalAwayScore(parseInt(e.target.value) || 0)}
+                      onChange={(e) => setModalAwayScore(parseInt(e.target.value, 10) || 0)}
                       className="font-display h-14 w-20 mx-auto rounded-lg bg-card text-center text-3xl font-bold border border-border focus:border-primary focus:outline-none"
                     />
                   </div>
                 </div>
               </div>
+
+              {isKnockoutDrawModal && (
+                <div className="space-y-1.5 p-3 rounded-lg bg-amber-500/10 border border-amber-500/30">
+                  <label className="text-xs font-bold uppercase tracking-wider text-amber-400">
+                    Penalty Shootout / Tiebreaker Winner
+                  </label>
+                  <select
+                    value={modalPkWinnerId}
+                    onChange={(e) =>
+                      setModalPkWinnerId(e.target.value === '' ? '' : Number(e.target.value))
+                    }
+                    className="w-full text-xs rounded-lg bg-card border border-border px-3 py-2 text-foreground focus:border-primary focus:outline-none"
+                  >
+                    <option value="">Decide later / Level after 1st leg</option>
+                    <option value={scoreModalMatch.homeParticipant.id}>
+                      {scoreModalMatch.homeParticipant.userName} ({scoreModalMatch.homeParticipant.teamName}) advances on penalties
+                    </option>
+                    <option value={scoreModalMatch.awayParticipant.id}>
+                      {scoreModalMatch.awayParticipant.userName} ({scoreModalMatch.awayParticipant.teamName}) advances on penalties
+                    </option>
+                  </select>
+                </div>
+              )}
 
               <div className="space-y-1">
                 <label className="text-xs font-semibold text-muted-foreground">Match Status</label>

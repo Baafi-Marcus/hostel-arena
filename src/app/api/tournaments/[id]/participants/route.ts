@@ -1,5 +1,6 @@
 import { NextResponse } from 'next/server';
 import { db } from '@/prisma/db';
+import { requireAdminSession } from '@/lib/admin-session';
 
 function makeUniqueSlugUsername(name: string, existingSet: Set<string>, preferred?: string): string {
   const baseRaw = (preferred || name || 'player')
@@ -32,10 +33,11 @@ export async function GET(
       return NextResponse.json({ error: 'Invalid competition ID' }, { status: 400 });
     }
 
-    const allParticipants = await db.orm.public.TournamentParticipant.all();
-    const participants = allParticipants.filter((p) => p.tournamentId === tournamentId);
+    const [participants, allUsers] = await Promise.all([
+      db.orm.public.TournamentParticipant.where({ tournamentId }).all(),
+      db.orm.public.User.all(),
+    ]);
 
-    const allUsers = await db.orm.public.User.all();
     const userMap = new Map(allUsers.map((u) => [u.id, u]));
 
     const enriched = participants.map((p) => {
@@ -57,8 +59,9 @@ export async function GET(
     });
 
     return NextResponse.json({ participants: enriched });
-  } catch (error: any) {
-    return NextResponse.json({ error: error.message }, { status: 500 });
+  } catch (error: unknown) {
+    const message = error instanceof Error ? error.message : 'Failed to fetch participants';
+    return NextResponse.json({ error: message }, { status: 500 });
   }
 }
 
@@ -73,20 +76,27 @@ export async function POST(
       return NextResponse.json({ error: 'Invalid competition ID' }, { status: 400 });
     }
 
-    const tournament = await db.orm.public.Tournament.where({ id: tournamentId }).first();
+    const body = await request.json();
+    const addedByAdmin = Boolean(body.addedByAdmin);
+
+    if (addedByAdmin) {
+      const { errorResponse } = requireAdminSession(request);
+      if (errorResponse) return errorResponse;
+    }
+
+    const [tournament, allUsers, tourneyParticipants] = await Promise.all([
+      db.orm.public.Tournament.where({ id: tournamentId }).first(),
+      db.orm.public.User.all(),
+      db.orm.public.TournamentParticipant.where({ tournamentId }).all(),
+    ]);
+
     if (!tournament) {
       return NextResponse.json({ error: 'Competition not found' }, { status: 404 });
     }
 
-    const body = await request.json();
-    const addedByAdmin = Boolean(body.addedByAdmin);
-    const allUsers = await db.orm.public.User.all();
-    const allParticipants = await db.orm.public.TournamentParticipant.all();
-
     const existingUsernames = new Set(allUsers.map((u) => u.username.toLowerCase()));
     const existingEmails = new Set(allUsers.map((u) => u.email.toLowerCase()));
 
-    // Normalize single or bulk additions into an array
     const incomingList: Array<{
       userId?: number;
       playerName?: string;
@@ -111,17 +121,31 @@ export async function POST(
       return NextResponse.json({ error: 'No player details provided' }, { status: 400 });
     }
 
-    const tourneyParticipants = allParticipants.filter((p) => p.tournamentId === tournamentId);
-    const createdParticipants = [];
-    const skipped: string[] = [];
+    // Create any missing accountless User rows in parallel first
+    const resolvedItems: Array<{
+      userId: number;
+      teamName: string;
+      teamBadgeUrl: string | null;
+      seed: number | null;
+      cleanName?: string;
+    }> = [];
 
-    for (const item of incomingList) {
-      let targetUserId = item.userId;
+    const newUserTasks: Array<Promise<{ idx: number; userId: number }>> = [];
+
+    for (let idx = 0; idx < incomingList.length; idx++) {
+      const item = incomingList[idx];
       const cleanName = item.playerName?.trim();
       const teamName = item.teamName?.trim() || 'Unassigned';
 
-      // Create an accountless player record if no userId was provided
-      if (!targetUserId) {
+      if (item.userId) {
+        resolvedItems[idx] = {
+          userId: item.userId,
+          teamName,
+          teamBadgeUrl: item.teamBadgeUrl || null,
+          seed: item.seed ?? null,
+          cleanName,
+        };
+      } else {
         if (!cleanName) {
           return NextResponse.json(
             { error: 'Player name or existing player ID is required' },
@@ -138,78 +162,102 @@ export async function POST(
         }
         existingEmails.add(generatedEmail);
 
-        const newPlayer = await db.orm.public.User.create({
-          name: cleanName,
-          username: uniqueUsername,
-          email: generatedEmail,
-          role: 'PLAYER',
-          bio: JSON.stringify({
-            accountless: true,
-            team: teamName !== 'Unassigned' ? teamName : null,
-          }),
-          eloRating: 1200,
-        });
-        targetUserId = newPlayer.id;
-      }
+        resolvedItems[idx] = {
+          userId: 0,
+          teamName,
+          teamBadgeUrl: item.teamBadgeUrl || null,
+          seed: item.seed ?? null,
+          cleanName,
+        };
 
-      // Check duplicate registration in this competition
-      const alreadyIn = tourneyParticipants.some((p) => p.userId === targetUserId);
-      if (alreadyIn) {
+        newUserTasks.push(
+          db.orm.public.User.create({
+            name: cleanName,
+            username: uniqueUsername,
+            email: generatedEmail,
+            role: 'PLAYER',
+            bio: JSON.stringify({
+              accountless: true,
+              team: teamName !== 'Unassigned' ? teamName : null,
+            }),
+            eloRating: 1200,
+          }).then((u) => ({ idx, userId: u.id }))
+        );
+      }
+    }
+
+    if (newUserTasks.length > 0) {
+      const createdUsers = await Promise.all(newUserTasks);
+      for (const cu of createdUsers) {
+        resolvedItems[cu.idx].userId = cu.userId;
+      }
+    }
+
+    const existingUserIdsInTourney = new Set(tourneyParticipants.map((p) => p.userId));
+    const takenClubs = new Set(
+      tourneyParticipants
+        .filter((p) => p.status === 'APPROVED' || p.status === 'CONFIRMED')
+        .map((p) => (p.teamName || '').toLowerCase())
+    );
+
+    const toCreate: typeof resolvedItems = [];
+    const skipped: string[] = [];
+
+    for (const item of resolvedItems) {
+      if (existingUserIdsInTourney.has(item.userId)) {
         if (incomingList.length === 1) {
           return NextResponse.json(
             { error: 'This player is already registered in this competition' },
             { status: 400 }
           );
         }
-        skipped.push(cleanName || `Player #${targetUserId}`);
+        skipped.push(item.cleanName || `Player #${item.userId}`);
         continue;
       }
 
-      // Check Exclusive team selection rule (ignore Unassigned/TBD)
       if (
         tournament.teamSelectionRule === 'EXCLUSIVE' &&
-        teamName &&
-        teamName !== 'Unassigned' &&
-        teamName !== 'TBD'
+        item.teamName &&
+        item.teamName !== 'Unassigned' &&
+        item.teamName !== 'TBD'
       ) {
-        const teamTaken = [...tourneyParticipants, ...createdParticipants].some(
-          (p) =>
-            (p.status === 'APPROVED' || p.status === 'CONFIRMED') &&
-            p.teamName?.toLowerCase() === teamName.toLowerCase()
-        );
-        if (teamTaken) {
+        const clubKey = item.teamName.toLowerCase();
+        if (takenClubs.has(clubKey)) {
           return NextResponse.json(
-            {
-              error: `Club "${teamName}" is already assigned to another player in this competition.`,
-            },
+            { error: `Club "${item.teamName}" is already assigned to another player in this competition.` },
             { status: 400 }
           );
         }
+        takenClubs.add(clubKey);
       }
 
-      const status = addedByAdmin ? 'APPROVED' : 'PENDING_APPROVAL';
-      const participant = await db.orm.public.TournamentParticipant.create({
-        tournamentId,
-        userId: targetUserId,
-        teamName,
-        teamBadgeUrl: item.teamBadgeUrl || null,
-        status,
-        seed: item.seed ?? null,
-        groupName: null,
+      existingUserIdsInTourney.add(item.userId);
+      toCreate.push(item);
+    }
+
+    const status = addedByAdmin ? 'APPROVED' : 'PENDING_APPROVAL';
+    const createdParticipants = await Promise.all(
+      toCreate.map((item) =>
+        db.orm.public.TournamentParticipant.create({
+          tournamentId,
+          userId: item.userId,
+          teamName: item.teamName,
+          teamBadgeUrl: item.teamBadgeUrl,
+          status,
+          seed: item.seed,
+          groupName: null,
+        })
+      )
+    );
+
+    if (!addedByAdmin && createdParticipants.length > 0) {
+      await db.orm.public.Notification.create({
+        userId: tournament.adminId,
+        title: 'New Player Application',
+        message: `A player applied for ${tournament.title} with ${toCreate[0].teamName}. Review in Admin Center.`,
+        linkUrl: `/tournaments/${tournament.id}`,
+        isRead: false,
       });
-
-      createdParticipants.push(participant);
-      tourneyParticipants.push(participant);
-
-      if (!addedByAdmin) {
-        await db.orm.public.Notification.create({
-          userId: tournament.adminId,
-          title: 'New Player Application',
-          message: `A player applied for ${tournament.title} with ${teamName}. Review in Admin Center.`,
-          linkUrl: `/tournaments/${tournament.id}`,
-          isRead: false,
-        });
-      }
     }
 
     return NextResponse.json(
@@ -223,7 +271,8 @@ export async function POST(
       },
       { status: 201 }
     );
-  } catch (error: any) {
-    return NextResponse.json({ error: error.message }, { status: 500 });
+  } catch (error: unknown) {
+    const message = error instanceof Error ? error.message : 'Failed to add participant';
+    return NextResponse.json({ error: message }, { status: 500 });
   }
 }

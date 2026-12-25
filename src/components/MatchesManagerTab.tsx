@@ -3,31 +3,15 @@
 import React, { useState } from 'react';
 import { Swords, Edit3, Trash2, CheckCircle2, Clock, AlertTriangle, Check, Shield } from 'lucide-react';
 import { isLeagueFormat } from '@/lib/tournament-engine';
-
-interface MatchItem {
-  id: number;
-  tournamentId: number;
-  stage: string;
-  round: number;
-  matchNumber: number | null;
-  groupName: string | null;
-  homeParticipantId: number;
-  awayParticipantId: number;
-  homeScore: number | null;
-  awayScore: number | null;
-  status: string;
-  notes?: string | null;
-  homeParticipant?: any;
-  awayParticipant?: any;
-}
+import { Match, Tournament } from '@/types';
 
 interface MatchesManagerTabProps {
-  matches: MatchItem[];
-  tournaments: any[];
+  matches: Match[];
+  tournaments: Tournament[];
   activeTournamentId: number;
   onSelectTournament?: (id: number) => void;
   onRefreshMatches: () => void;
-  onOpenMatchModal: (match: any) => void;
+  onOpenMatchModal: (match: Match) => void;
 }
 
 export function MatchesManagerTab({
@@ -51,7 +35,7 @@ export function MatchesManagerTab({
     return m.stage === filterStage;
   });
 
-  const getQuickScore = (m: MatchItem) => {
+  const getQuickScore = (m: Match) => {
     const cur = quickScores[m.id];
     if (cur !== undefined) return cur;
     return {
@@ -105,6 +89,8 @@ export function MatchesManagerTab({
               `Round complete! Auto-generated ${data.progression.stageCreated} (${data.progression.matchesCreated} match${data.progression.matchesCreated === 1 ? '' : 'es'}).`
             );
           }
+        } else if (homeVal === awayVal && match?.stage !== 'Group Stage' && !match?.stage?.startsWith('Matchday')) {
+          setProgressionBanner('Knockout match ended level. Use "Details" to select the penalty shootout winner if this tie is decided.');
         }
         onRefreshMatches();
       } else {

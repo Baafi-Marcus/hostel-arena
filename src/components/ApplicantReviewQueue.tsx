@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useCallback } from 'react';
 import {
   UserCheck,
   UserX,
@@ -9,7 +9,6 @@ import {
   AlertTriangle,
   Trash2,
   Edit2,
-  CheckCircle2,
   Users,
   RefreshCw,
   Sparkles,
@@ -18,6 +17,7 @@ import {
 } from 'lucide-react';
 import { FC_TEAMS } from '@/lib/teams';
 import { isLeagueFormat, parseCompetitionRules } from '@/lib/tournament-engine';
+import { Match, Tournament, User } from '@/types';
 
 interface ParticipantItem {
   id: number;
@@ -38,11 +38,11 @@ interface ParticipantItem {
 }
 
 interface ApplicantReviewQueueProps {
-  tournaments: any[];
+  tournaments: Tournament[];
   activeTournamentId: number;
   onSelectTournament: (id: number) => void;
-  onFixturesGenerated: (tournament: any, matches: any[]) => void;
-  existingPlayers?: any[];
+  onFixturesGenerated: (tournament: Tournament, matches: Match[]) => void;
+  existingPlayers?: User[];
   onRosterUpdated?: () => void;
 }
 
@@ -55,7 +55,7 @@ export function ApplicantReviewQueue({
   onRosterUpdated,
 }: ApplicantReviewQueueProps) {
   const [participants, setParticipants] = useState<ParticipantItem[]>([]);
-  const [allPlayers, setAllPlayers] = useState<any[]>(existingPlayers);
+  const [allPlayers, setAllPlayers] = useState<User[]>(existingPlayers);
   const [loading, setLoading] = useState(false);
   const [filter, setFilter] = useState<'ALL' | 'PENDING' | 'APPROVED' | 'REJECTED'>('ALL');
   const [editingParticipant, setEditingParticipant] = useState<ParticipantItem | null>(null);
@@ -77,7 +77,7 @@ export function ApplicantReviewQueue({
 
   const selectedTournament = tournaments.find((t) => t.id === activeTournamentId) || tournaments[0];
 
-  const fetchParticipants = async () => {
+  const fetchParticipants = useCallback(async () => {
     if (!selectedTournament) return;
     setLoading(true);
     try {
@@ -91,17 +91,34 @@ export function ApplicantReviewQueue({
       }
       const uData = await uRes.json();
       if (uRes.ok && Array.isArray(uData.users)) {
-        setAllPlayers(uData.users.filter((u: any) => u.role !== 'ADMIN'));
+        setAllPlayers(uData.users.filter((u: User) => u.role !== 'ADMIN'));
       }
     } catch (e) {
       console.error(e);
     } finally {
       setLoading(false);
     }
-  };
+  }, [selectedTournament]);
 
   useEffect(() => {
-    fetchParticipants();
+    let active = true;
+    const tourneyId = selectedTournament?.id;
+    if (!tourneyId) return;
+    Promise.all([
+      fetch(`/api/tournaments/${tourneyId}/participants`).then((r) => r.json().then((d) => ({ ok: r.ok, d }))),
+      fetch('/api/users').then((r) => r.json().then((d) => ({ ok: r.ok, d }))),
+    ])
+      .then(([pRes, uRes]) => {
+        if (!active) return;
+        if (pRes.ok) setParticipants(pRes.d.participants || []);
+        if (uRes.ok && Array.isArray(uRes.d.users)) {
+          setAllPlayers(uRes.d.users.filter((u: User) => u.role !== 'ADMIN'));
+        }
+      })
+      .catch((e) => console.error(e));
+    return () => {
+      active = false;
+    };
   }, [selectedTournament?.id]);
 
   const handleDirectAddPlayer = async (e: React.FormEvent) => {
@@ -113,7 +130,7 @@ export function ApplicantReviewQueue({
     const chosenClub = newPlayerClub === '__CUSTOM__' ? newCustomClub.trim() || 'Custom Club' : newPlayerClub;
 
     try {
-      let payload: any = { addedByAdmin: true };
+      let payload: Record<string, unknown> = { addedByAdmin: true };
 
       if (addMode === 'new') {
         if (!newPlayerName.trim()) {
@@ -180,8 +197,8 @@ export function ApplicantReviewQueue({
       setBulkNamesText('');
       await fetchParticipants();
       onRosterUpdated?.();
-    } catch (err: any) {
-      setMessage({ text: err.message, type: 'error' });
+    } catch (err: unknown) {
+      setMessage({ text: err instanceof Error ? err.message : 'Failed to add player', type: 'error' });
     } finally {
       setAddingPlayer(false);
     }
@@ -289,8 +306,8 @@ export function ApplicantReviewQueue({
         type: 'success',
       });
       onFixturesGenerated(data.tournament, data.fixtures);
-    } catch (err: any) {
-      setMessage({ text: err.message, type: 'error' });
+    } catch (err: unknown) {
+      setMessage({ text: err instanceof Error ? err.message : 'Failed to generate fixtures', type: 'error' });
     } finally {
       setGenerating(false);
     }

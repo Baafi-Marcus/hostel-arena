@@ -132,6 +132,8 @@ export interface Match {
   round: number;
   matchNumber?: number | null;
   groupName?: string | null;
+  homeParticipantId?: number;
+  awayParticipantId?: number;
   homeParticipant: TournamentParticipant;
   awayParticipant: TournamentParticipant;
   homeScore?: number | null;

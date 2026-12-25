@@ -1,14 +1,15 @@
 'use client';
 
-import React, { useState, useEffect } from 'react';
+import React, { useState } from 'react';
 import { X, Trophy, Save, Trash2, AlertCircle, Layers } from 'lucide-react';
 import { isLeagueFormat } from '@/lib/tournament-engine';
+import { Tournament } from '@/types';
 
 interface TournamentEditModalProps {
-  tournament: any;
+  tournament: Tournament;
   isOpen: boolean;
   onClose: () => void;
-  onUpdated: (updatedTournament: any) => void;
+  onUpdated: (updatedTournament: Tournament) => void;
   onDeleted: (tournamentId: number) => void;
 }
 
@@ -19,35 +20,20 @@ export function TournamentEditModal({
   onUpdated,
   onDeleted,
 }: TournamentEditModalProps) {
-  const [title, setTitle] = useState('');
-  const [description, setDescription] = useState('');
-  const [competitionType, setCompetitionType] = useState<'TOURNAMENT' | 'LEAGUE'>('TOURNAMENT');
-  const [format, setFormat] = useState('SINGLE_ELIMINATION');
-  const [status, setStatus] = useState('DRAFT');
-  const [teamSelectionRule, setTeamSelectionRule] = useState('EXCLUSIVE');
-  const [entryFee, setEntryFee] = useState('Free');
-  const [prizePool, setPrizePool] = useState('Champion Trophy');
-  const [maxParticipants, setMaxParticipants] = useState(8);
+  const [title, setTitle] = useState(tournament?.title || '');
+  const [description, setDescription] = useState(tournament?.description || '');
+  const [competitionType, setCompetitionType] = useState<'TOURNAMENT' | 'LEAGUE'>(
+    tournament && isLeagueFormat(tournament.format, tournament.rules) ? 'LEAGUE' : 'TOURNAMENT'
+  );
+  const [format, setFormat] = useState(tournament?.format || 'SINGLE_ELIMINATION');
+  const [status, setStatus] = useState<string>(tournament?.status || 'DRAFT');
+  const [teamSelectionRule, setTeamSelectionRule] = useState(tournament?.teamSelectionRule || 'EXCLUSIVE');
+  const [entryFee, setEntryFee] = useState(tournament?.entryFee || 'Free');
+  const [prizePool, setPrizePool] = useState(tournament?.prizePool || 'Champion Trophy');
+  const [maxParticipants, setMaxParticipants] = useState(tournament?.maxParticipants || 8);
   const [isSaving, setIsSaving] = useState(false);
   const [isDeleting, setIsDeleting] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
-
-  useEffect(() => {
-    if (tournament) {
-      setTitle(tournament.title || '');
-      setDescription(tournament.description || '');
-      setCompetitionType(
-        isLeagueFormat(tournament.format, tournament.rules) ? 'LEAGUE' : 'TOURNAMENT'
-      );
-      setFormat(tournament.format || 'SINGLE_ELIMINATION');
-      setStatus(tournament.status || 'DRAFT');
-      setTeamSelectionRule(tournament.teamSelectionRule || 'EXCLUSIVE');
-      setEntryFee(tournament.entryFee || 'Free');
-      setPrizePool(tournament.prizePool || 'Champion Trophy');
-      setMaxParticipants(tournament.maxParticipants || 8);
-      setErrorMessage(null);
-    }
-  }, [tournament]);
 
   if (!isOpen || !tournament) return null;
 
@@ -78,8 +64,8 @@ export function TournamentEditModal({
 
       onUpdated(data.tournament);
       onClose();
-    } catch (err: any) {
-      setErrorMessage(err.message);
+    } catch (err: unknown) {
+      setErrorMessage(err instanceof Error ? err.message : 'Failed to update competition');
     } finally {
       setIsSaving(false);
     }
@@ -106,8 +92,8 @@ export function TournamentEditModal({
 
       onDeleted(tournament.id);
       onClose();
-    } catch (err: any) {
-      setErrorMessage(err.message);
+    } catch (err: unknown) {
+      setErrorMessage(err instanceof Error ? err.message : 'Failed to delete competition');
     } finally {
       setIsDeleting(false);
     }
