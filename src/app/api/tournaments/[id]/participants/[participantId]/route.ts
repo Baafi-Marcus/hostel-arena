@@ -6,7 +6,7 @@ export async function PATCH(
   { params }: { params: Promise<{ id: string; participantId: string }> }
 ) {
   try {
-    const { id, participantId } = await params;
+    const { participantId } = await params;
     const pId = parseInt(participantId, 10);
     if (isNaN(pId)) {
       return NextResponse.json({ error: 'Invalid participant ID' }, { status: 400 });
@@ -28,13 +28,12 @@ export async function PATCH(
 
     const updated = await db.orm.public.TournamentParticipant.where({ id: pId }).update(updateData);
 
-    // Notify player of admin decision
     const tournament = await db.orm.public.Tournament.where({ id: participant.tournamentId }).first();
     if (body.status === 'APPROVED') {
       await db.orm.public.Notification.create({
         userId: participant.userId,
-        title: 'Registration Approved! 🎉',
-        message: `Admin approved your application for ${tournament?.title || 'the tournament'} with team ${updated?.teamName || 'assigned'}.`,
+        title: 'Registration Approved!',
+        message: `Admin approved your spot in ${tournament?.title || 'the competition'} (${updated?.teamName || 'Assigned'}).`,
         linkUrl: `/tournaments/${participant.tournamentId}`,
         isRead: false,
       });
@@ -42,7 +41,7 @@ export async function PATCH(
       await db.orm.public.Notification.create({
         userId: participant.userId,
         title: 'Registration Update',
-        message: `Your application for ${tournament?.title || 'the tournament'} was not accepted by the administrator.`,
+        message: `Your application for ${tournament?.title || 'the competition'} was not accepted.`,
         linkUrl: `/tournaments/${participant.tournamentId}`,
         isRead: false,
       });
@@ -65,13 +64,24 @@ export async function DELETE(
       return NextResponse.json({ error: 'Invalid participant ID' }, { status: 400 });
     }
 
-    // Check if participant is in any scheduled matches
     const allMatches = await db.orm.public.Match.all();
     const involvedMatches = allMatches.filter(
       (m) => m.homeParticipantId === pId || m.awayParticipantId === pId
     );
+    const involvedMatchIds = new Set(involvedMatches.map((m) => m.id));
+
+    const allDisputes = await db.orm.public.MatchDispute.all();
+    for (const d of allDisputes.filter((d) => involvedMatchIds.has(d.matchId))) {
+      await db.orm.public.MatchDispute.where({ id: d.id }).delete();
+    }
+
     for (const m of involvedMatches) {
       await db.orm.public.Match.where({ id: m.id }).delete();
+    }
+
+    const allStandings = await db.orm.public.Standing.all();
+    for (const s of allStandings.filter((s) => s.participantId === pId)) {
+      await db.orm.public.Standing.where({ id: s.id }).delete();
     }
 
     await db.orm.public.TournamentParticipant.where({ id: pId }).delete();

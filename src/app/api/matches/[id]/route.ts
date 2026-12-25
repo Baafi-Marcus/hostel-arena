@@ -1,7 +1,7 @@
 import { NextResponse } from 'next/server';
 import { db } from '@/prisma/db';
+import { recomputeCompetitionStandings } from '@/lib/standings-helper';
 
-// ELO rating calculator helper
 function calculateNewElos(ratingA: number, ratingB: number, scoreA: number, scoreB: number, k = 32) {
   const expectedA = 1 / (1 + Math.pow(10, (ratingB - ratingA) / 400));
   const expectedB = 1 / (1 + Math.pow(10, (ratingA - ratingB) / 400));
@@ -43,6 +43,7 @@ export async function PATCH(
       return NextResponse.json({ error: 'Match not found' }, { status: 404 });
     }
 
+    const wasAlreadyCompleted = match.status === 'COMPLETED';
     const body = await request.json();
     const updateData: any = {};
 
@@ -55,119 +56,99 @@ export async function PATCH(
     if (body.proofScreenshotUrl !== undefined) updateData.proofScreenshotUrl = body.proofScreenshotUrl;
     if (body.notes !== undefined) updateData.notes = body.notes;
 
-    // If match is being confirmed / completed, update ELO ratings of players, standings, and advance bracket
-    if (body.status === 'COMPLETED' && updateData.homeScore !== undefined && updateData.awayScore !== undefined) {
-      updateData.playedAt = new Date();
+    const isBecomingCompleted =
+      body.status === 'COMPLETED' &&
+      updateData.homeScore !== undefined &&
+      updateData.awayScore !== undefined;
 
+    if (isBecomingCompleted) {
+      updateData.playedAt = new Date();
+    }
+
+    const updated = await db.orm.public.Match.where({ id: matchId }).update(updateData);
+
+    if (isBecomingCompleted) {
       const homePart = await db.orm.public.TournamentParticipant.where({ id: match.homeParticipantId }).first();
       const awayPart = await db.orm.public.TournamentParticipant.where({ id: match.awayParticipantId }).first();
 
       if (homePart && awayPart) {
-        const homeUser = await db.orm.public.User.where({ id: homePart.userId }).first();
-        const awayUser = await db.orm.public.User.where({ id: awayPart.userId }).first();
+        // Only apply ELO rating update the first time the match is marked COMPLETED
+        if (!wasAlreadyCompleted) {
+          const homeUser = await db.orm.public.User.where({ id: homePart.userId }).first();
+          const awayUser = await db.orm.public.User.where({ id: awayPart.userId }).first();
 
-        if (homeUser && awayUser) {
-          const { newRatingA, newRatingB, deltaA, deltaB } = calculateNewElos(
-            homeUser.eloRating,
-            awayUser.eloRating,
-            updateData.homeScore,
-            updateData.awayScore
-          );
+          if (homeUser && awayUser) {
+            const { newRatingA, newRatingB, deltaA, deltaB } = calculateNewElos(
+              homeUser.eloRating,
+              awayUser.eloRating,
+              updateData.homeScore,
+              updateData.awayScore
+            );
 
-          await db.orm.public.User.where({ id: homeUser.id }).update({ eloRating: newRatingA });
-          await db.orm.public.User.where({ id: awayUser.id }).update({ eloRating: newRatingB });
+            await db.orm.public.User.where({ id: homeUser.id }).update({ eloRating: newRatingA });
+            await db.orm.public.User.where({ id: awayUser.id }).update({ eloRating: newRatingB });
 
-          // Send notifications
-          await db.orm.public.Notification.create({
-            userId: homeUser.id,
-            title: 'Official Match Result Recorded',
-            message: `Official score recorded by Admin: ${updateData.homeScore}-${updateData.awayScore}. ELO changed: ${deltaA >= 0 ? '+' : ''}${deltaA} (New: ${newRatingA})`,
-            linkUrl: `/matches/${match.id}`,
-            isRead: false,
-          });
+            await db.orm.public.Notification.create({
+              userId: homeUser.id,
+              title: 'Official Match Result Recorded',
+              message: `Official score recorded: ${updateData.homeScore}-${updateData.awayScore}. ELO: ${deltaA >= 0 ? '+' : ''}${deltaA} (${newRatingA})`,
+              linkUrl: `/matches/${match.id}`,
+              isRead: false,
+            });
 
-          await db.orm.public.Notification.create({
-            userId: awayUser.id,
-            title: 'Official Match Result Recorded',
-            message: `Official score recorded by Admin: ${updateData.awayScore}-${updateData.homeScore}. ELO changed: ${deltaB >= 0 ? '+' : ''}${deltaB} (New: ${newRatingB})`,
-            linkUrl: `/matches/${match.id}`,
-            isRead: false,
-          });
-        }
-
-        // Update Standings if exists for group/league stage
-        try {
-          const homeStanding = await db.orm.public.Standing.where({ 
-            tournamentId: match.tournamentId, 
-            participantId: homePart.id 
-          }).first();
-          if (homeStanding) {
-            const isWin = updateData.homeScore > updateData.awayScore;
-            const isDraw = updateData.homeScore === updateData.awayScore;
-            await db.orm.public.Standing.where({ id: homeStanding.id }).update({
-              played: (homeStanding.played || 0) + 1,
-              won: (homeStanding.won || 0) + (isWin ? 1 : 0),
-              drawn: (homeStanding.drawn || 0) + (isDraw ? 1 : 0),
-              lost: (homeStanding.lost || 0) + (!isWin && !isDraw ? 1 : 0),
-              goalsFor: (homeStanding.goalsFor || 0) + updateData.homeScore,
-              goalsAgainst: (homeStanding.goalsAgainst || 0) + updateData.awayScore,
-              goalDifference: (homeStanding.goalDifference || 0) + (updateData.homeScore - updateData.awayScore),
-              points: (homeStanding.points || 0) + (isWin ? 3 : isDraw ? 1 : 0),
+            await db.orm.public.Notification.create({
+              userId: awayUser.id,
+              title: 'Official Match Result Recorded',
+              message: `Official score recorded: ${updateData.awayScore}-${updateData.homeScore}. ELO: ${deltaB >= 0 ? '+' : ''}${deltaB} (${newRatingB})`,
+              linkUrl: `/matches/${match.id}`,
+              isRead: false,
             });
           }
-
-          const awayStanding = await db.orm.public.Standing.where({ 
-            tournamentId: match.tournamentId, 
-            participantId: awayPart.id 
-          }).first();
-          if (awayStanding) {
-            const isWin = updateData.awayScore > updateData.homeScore;
-            const isDraw = updateData.homeScore === updateData.awayScore;
-            await db.orm.public.Standing.where({ id: awayStanding.id }).update({
-              played: (awayStanding.played || 0) + 1,
-              won: (awayStanding.won || 0) + (isWin ? 1 : 0),
-              drawn: (awayStanding.drawn || 0) + (isDraw ? 1 : 0),
-              lost: (awayStanding.lost || 0) + (!isWin && !isDraw ? 1 : 0),
-              goalsFor: (awayStanding.goalsFor || 0) + updateData.awayScore,
-              goalsAgainst: (awayStanding.goalsAgainst || 0) + updateData.homeScore,
-              goalDifference: (awayStanding.goalDifference || 0) + (updateData.awayScore - updateData.homeScore),
-              points: (awayStanding.points || 0) + (isWin ? 3 : isDraw ? 1 : 0),
-            });
-          }
-        } catch (standingErr) {
-          console.warn('Standing update skipped:', standingErr);
         }
 
         // Advance knockout bracket winner if applicable
         try {
-          const winnerPartId = updateData.homeScore > updateData.awayScore ? homePart.id : awayPart.id;
-          const matchNum = match.matchNumber || 1;
+          if (updateData.homeScore !== updateData.awayScore) {
+            const winnerPartId = updateData.homeScore > updateData.awayScore ? homePart.id : awayPart.id;
+            const matchNum = match.matchNumber || 1;
 
-          if (match.stage === 'Quarter-Finals') {
-            const targetSfMatchNum = matchNum <= 2 ? 1 : 2;
-            const isTargetHome = matchNum === 1 || matchNum === 3;
-            const nextMatch = await db.orm.public.Match.where({
-              tournamentId: match.tournamentId,
-              stage: 'Semi-Finals',
-              matchNumber: targetSfMatchNum,
-            }).first();
-
-            if (nextMatch) {
-              await db.orm.public.Match.where({ id: nextMatch.id }).update({
-                ...(isTargetHome ? { homeParticipantId: winnerPartId } : { awayParticipantId: winnerPartId }),
-              });
-            }
-          } else if (match.stage === 'Semi-Finals') {
-            const isTargetHome = matchNum === 1;
-            const nextMatch = await db.orm.public.Match.where({
-              tournamentId: match.tournamentId,
-              stage: 'Final',
-            }).first();
-
-            if (nextMatch) {
-              await db.orm.public.Match.where({ id: nextMatch.id }).update({
-                ...(isTargetHome ? { homeParticipantId: winnerPartId } : { awayParticipantId: winnerPartId }),
-              });
+            if (match.stage === 'Round of 16') {
+              const targetQfMatchNum = Math.ceil(matchNum / 2);
+              const isTargetHome = matchNum % 2 === 1;
+              const nextMatch = await db.orm.public.Match.where({
+                tournamentId: match.tournamentId,
+                stage: 'Quarter-Finals',
+                matchNumber: targetQfMatchNum,
+              }).first();
+              if (nextMatch) {
+                await db.orm.public.Match.where({ id: nextMatch.id }).update({
+                  ...(isTargetHome ? { homeParticipantId: winnerPartId } : { awayParticipantId: winnerPartId }),
+                });
+              }
+            } else if (match.stage === 'Quarter-Finals') {
+              const targetSfMatchNum = matchNum <= 2 ? 1 : 2;
+              const isTargetHome = matchNum === 1 || matchNum === 3;
+              const nextMatch = await db.orm.public.Match.where({
+                tournamentId: match.tournamentId,
+                stage: 'Semi-Finals',
+                matchNumber: targetSfMatchNum,
+              }).first();
+              if (nextMatch) {
+                await db.orm.public.Match.where({ id: nextMatch.id }).update({
+                  ...(isTargetHome ? { homeParticipantId: winnerPartId } : { awayParticipantId: winnerPartId }),
+                });
+              }
+            } else if (match.stage === 'Semi-Finals') {
+              const isTargetHome = matchNum === 1;
+              const nextMatch = await db.orm.public.Match.where({
+                tournamentId: match.tournamentId,
+                stage: 'Final',
+              }).first();
+              if (nextMatch) {
+                await db.orm.public.Match.where({ id: nextMatch.id }).update({
+                  ...(isTargetHome ? { homeParticipantId: winnerPartId } : { awayParticipantId: winnerPartId }),
+                });
+              }
             }
           }
         } catch (bracketErr) {
@@ -176,7 +157,12 @@ export async function PATCH(
       }
     }
 
-    const updated = await db.orm.public.Match.where({ id: matchId }).update(updateData);
+    // Recompute league/group standings cleanly after any match update
+    try {
+      await recomputeCompetitionStandings(match.tournamentId);
+    } catch (standingErr) {
+      console.warn('Standings recompute skipped:', standingErr);
+    }
 
     return NextResponse.json({ match: updated });
   } catch (error: any) {
@@ -195,13 +181,18 @@ export async function DELETE(
       return NextResponse.json({ error: 'Invalid match ID' }, { status: 400 });
     }
 
-    // Delete any disputes on this match first
+    const existing = await db.orm.public.Match.where({ id: matchId }).first();
+
     const allDisputes = await db.orm.public.MatchDispute.all();
     for (const d of allDisputes.filter((d) => d.matchId === matchId)) {
       await db.orm.public.MatchDispute.where({ id: d.id }).delete();
     }
 
     await db.orm.public.Match.where({ id: matchId }).delete();
+
+    if (existing) {
+      await recomputeCompetitionStandings(existing.tournamentId);
+    }
 
     return NextResponse.json({ success: true, message: 'Match deleted' });
   } catch (error: any) {

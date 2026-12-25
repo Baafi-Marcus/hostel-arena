@@ -1,7 +1,8 @@
 'use client';
 
 import React, { useState } from 'react';
-import { Swords, Plus, Edit3, Trash2, CheckCircle2, Clock, AlertTriangle, Check, Shield } from 'lucide-react';
+import { Swords, Edit3, Trash2, CheckCircle2, Clock, AlertTriangle, Check, Shield } from 'lucide-react';
+import { isLeagueFormat } from '@/lib/tournament-engine';
 
 interface MatchItem {
   id: number;
@@ -24,6 +25,7 @@ interface MatchesManagerTabProps {
   matches: MatchItem[];
   tournaments: any[];
   activeTournamentId: number;
+  onSelectTournament?: (id: number) => void;
   onRefreshMatches: () => void;
   onOpenMatchModal: (match: any) => void;
 }
@@ -32,6 +34,7 @@ export function MatchesManagerTab({
   matches,
   tournaments,
   activeTournamentId,
+  onSelectTournament,
   onRefreshMatches,
   onOpenMatchModal,
 }: MatchesManagerTabProps) {
@@ -137,13 +140,29 @@ export function MatchesManagerTab({
             Official Match Scoring &amp; Fixtures
           </h2>
           <p className="text-xs text-muted-foreground">
-            As Tournament Director, record official match results directly as games finish on console.
+            Record scores for league matchdays and tournament rounds — standings &amp; brackets update automatically.
           </p>
         </div>
 
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
+          {onSelectTournament && tournaments.length > 0 && (
+            <select
+              value={activeTournamentId}
+              onChange={(e) => {
+                setFilterStage('ALL');
+                onSelectTournament(Number(e.target.value));
+              }}
+              className="text-xs rounded-lg bg-secondary border border-border px-3 py-2 text-foreground focus:border-primary focus:outline-none font-bold max-w-[240px]"
+            >
+              {tournaments.map((t) => (
+                <option key={t.id} value={t.id}>
+                  [{isLeagueFormat(t.format, t.rules) ? 'LEAGUE' : 'CUP'}] {t.title}
+                </option>
+              ))}
+            </select>
+          )}
           <span className="text-[11px] bg-primary/20 text-primary font-bold px-3 py-1.5 rounded-lg flex items-center gap-1.5 border border-primary/30">
-            <Shield className="w-3.5 h-3.5" /> Admin Score Mode Active
+            <Shield className="w-3.5 h-3.5" /> Admin Score Mode
           </span>
         </div>
       </div>
@@ -152,7 +171,7 @@ export function MatchesManagerTab({
       <div className="flex items-center gap-2 border-b border-border pb-3 overflow-x-auto text-xs font-bold">
         <button
           onClick={() => setFilterStage('ALL')}
-          className={`px-3 py-1.5 rounded-md transition ${
+          className={`px-3 py-1.5 rounded-md transition whitespace-nowrap ${
             filterStage === 'ALL'
               ? 'bg-primary text-primary-foreground shadow'
               : 'text-muted-foreground hover:text-foreground'
@@ -175,7 +194,7 @@ export function MatchesManagerTab({
         ))}
       </div>
 
-      {/* Matches Table / Cards */}
+      {/* Matches List */}
       {filtered.length > 0 ? (
         <div className="grid gap-3">
           {filtered.map((m) => {
@@ -194,10 +213,9 @@ export function MatchesManagerTab({
                 key={m.id}
                 className="p-4 rounded-xl border border-border bg-card shadow-sm flex flex-col lg:flex-row lg:items-center justify-between gap-4 hover:border-primary/40 transition"
               >
-                {/* Match Info */}
                 <div className="space-y-1.5 min-w-0">
                   <div className="text-[11px] font-bold uppercase tracking-wider text-muted-foreground flex flex-wrap items-center gap-2">
-                    <span className="text-primary font-bold">Match #{m.id}</span>
+                    <span className="text-primary font-bold">Match #{m.matchNumber ?? m.id}</span>
                     <span>·</span>
                     <span>{m.stage}</span>
                     {m.groupName && <span>({m.groupName})</span>}
@@ -215,9 +233,7 @@ export function MatchesManagerTab({
                   </div>
                 </div>
 
-                {/* Score Entry & Actions */}
                 <div className="flex flex-wrap items-center gap-3 self-end lg:self-auto shrink-0">
-                  {/* Quick Score Input */}
                   <div className="flex items-center gap-1.5 bg-secondary/60 p-1.5 rounded-lg border border-border">
                     <div className="text-[10px] uppercase font-bold text-muted-foreground px-1">Score:</div>
                     <input
@@ -249,7 +265,6 @@ export function MatchesManagerTab({
                     </button>
                   </div>
 
-                  {/* Status Badge */}
                   {isCompleted && (
                     <span className="px-2.5 py-1 rounded-full text-[10px] font-bold bg-emerald-500/20 text-emerald-400 border border-emerald-500/30 flex items-center gap-1">
                       <CheckCircle2 className="w-3 h-3" /> Official
@@ -271,12 +286,11 @@ export function MatchesManagerTab({
                     </span>
                   )}
 
-                  {/* More Details / Full Score Modal */}
                   <button
                     onClick={() => onOpenMatchModal(m)}
                     className="px-3 py-1.5 rounded-lg border border-border hover:bg-secondary text-xs font-semibold flex items-center gap-1 transition"
                   >
-                    <Edit3 className="w-3 h-3" /> Edit / Notes
+                    <Edit3 className="w-3 h-3" /> Details
                   </button>
 
                   <button
@@ -295,9 +309,9 @@ export function MatchesManagerTab({
       ) : (
         <div className="p-12 text-center rounded-xl border border-dashed border-border bg-card/40 space-y-2">
           <Swords className="w-10 h-10 text-muted-foreground/60 mx-auto" />
-          <div className="font-semibold text-foreground">No fixtures found for this stage</div>
+          <div className="font-semibold text-foreground">No fixtures for this competition yet</div>
           <p className="text-xs text-muted-foreground max-w-sm mx-auto">
-            Review and approve your players in the Applicant Review tab, then click &quot;Generate Fixtures&quot; to auto-populate all matches!
+            Add players in the &quot;Players &amp; Roster&quot; tab, then click &quot;Generate Fixtures&quot; to schedule all matches!
           </p>
         </div>
       )}

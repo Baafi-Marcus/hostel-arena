@@ -3,7 +3,6 @@
 import React, { useState } from 'react';
 import {
   X,
-  Shield,
   Trophy,
   CheckCircle2,
   AlertCircle,
@@ -11,15 +10,12 @@ import {
   Gamepad2,
   Lock,
   User,
-  Home,
-  Check,
   Flag,
   Eye,
   EyeOff,
   KeyRound,
-  ChevronDown,
-  ChevronUp,
   FileText,
+  Sparkles,
 } from 'lucide-react';
 import { FC_TEAMS } from '@/lib/teams';
 import { TermsModal } from '@/components/TermsModal';
@@ -33,22 +29,18 @@ interface AuthModalProps {
 
 export function AuthModal({
   isOpen,
-  initialMode = 'register',
+  initialMode = 'login',
   onClose,
   onSuccess,
 }: AuthModalProps) {
   const [mode, setMode] = useState<'login' | 'register'>(initialMode);
 
-  // Registration state
+  // Registration state (all fields optional except Display Name)
   const [regName, setRegName] = useState('');
   const [regUsername, setRegUsername] = useState('');
   const [regPassword, setRegPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
-  const [regHostelName, setRegHostelName] = useState('');
-  const [regRoomNumber, setRegRoomNumber] = useState('');
-  const [regFavoriteTeam, setRegFavoriteTeam] = useState('Real Madrid');
-  const [termsAccepted, setTermsAccepted] = useState(false);
-  const [showTermsModal, setShowTermsModal] = useState(false);
+  const [regFavoriteTeam, setRegFavoriteTeam] = useState('');
   const [isFullTermsModalOpen, setIsFullTermsModalOpen] = useState(false);
 
   // Login state
@@ -67,24 +59,13 @@ export function AuthModal({
     e.preventDefault();
     setErrorMsg(null);
 
-    // Strict validation
-    if (!termsAccepted) {
-      setErrorMsg('You must check the box to agree to the Terms & Conditions and Code of Conduct before joining.');
+    if (!regName.trim()) {
+      setErrorMsg('Please enter your player name.');
       return;
     }
 
-    if (!regName.trim() || !regUsername.trim()) {
-      setErrorMsg('Please enter your full name and gamer tag / username.');
-      return;
-    }
-
-    if (!regPassword || regPassword.trim().length < 4) {
-      setErrorMsg('Password must be at least 4 characters long.');
-      return;
-    }
-
-    if (!regHostelName.trim() || !regRoomNumber.trim()) {
-      setErrorMsg('Please enter your hostel name and room number so opponents can locate you for matches.');
+    if (regPassword.trim().length > 0 && regPassword.trim().length < 4) {
+      setErrorMsg('If setting a password, it must be at least 4 characters.');
       return;
     }
 
@@ -94,26 +75,24 @@ export function AuthModal({
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          name: regName,
-          username: regUsername,
-          password: regPassword,
-          hostelName: regHostelName,
-          roomNumber: regRoomNumber,
-          favoriteTeam: regFavoriteTeam,
+          name: regName.trim(),
+          username: regUsername.trim() || undefined,
+          password: regPassword.trim() || undefined,
+          favoriteTeam: regFavoriteTeam || undefined,
           termsAccepted: true,
         }),
       });
 
       const data = await res.json();
       if (!res.ok) {
-        throw new Error(data.error || 'Failed to register');
+        throw new Error(data.error || 'Failed to create player profile');
       }
 
-      setSuccessMsg(data.message || 'Account created successfully!');
+      setSuccessMsg(data.message || 'Player profile created!');
       setTimeout(() => {
         onSuccess(data.user);
         onClose();
-      }, 1000);
+      }, 700);
     } catch (err: any) {
       setErrorMsg(err.message);
     } finally {
@@ -126,7 +105,7 @@ export function AuthModal({
     setErrorMsg(null);
 
     if (!loginIdentifier.trim()) {
-      setErrorMsg('Please enter your Gamer Tag / Username.');
+      setErrorMsg('Please enter your Player Name or Gamer Tag.');
       return;
     }
 
@@ -150,7 +129,7 @@ export function AuthModal({
       setTimeout(() => {
         onSuccess(data.user);
         onClose();
-      }, 800);
+      }, 600);
     } catch (err: any) {
       setErrorMsg(err.message);
     } finally {
@@ -161,7 +140,7 @@ export function AuthModal({
   return (
     <div className="fixed inset-0 z-50 overflow-y-auto bg-black/80 backdrop-blur-sm p-3 sm:p-4 flex min-h-full items-start sm:items-center justify-center">
       <div className="relative w-full max-w-lg rounded-2xl bg-card border border-border shadow-2xl my-auto max-h-[92vh] flex flex-col overflow-hidden">
-        {/* Header - Fixed Top */}
+        {/* Header */}
         <div className="p-4 sm:p-5 pb-3 border-b border-border shrink-0 flex items-center justify-between">
           <div className="flex items-center gap-3">
             <div className="w-10 h-10 rounded-xl bg-primary/10 border border-primary/20 flex items-center justify-center text-primary shrink-0">
@@ -169,12 +148,10 @@ export function AuthModal({
             </div>
             <div>
               <h2 className="font-display text-xl tracking-wide uppercase">
-                {mode === 'register' ? 'Join Hostel FC Arena' : 'Sign In to Arena'}
+                {mode === 'register' ? 'Optional Player Profile' : 'Player Sign In (Optional)'}
               </h2>
               <p className="text-xs text-muted-foreground">
-                {mode === 'register'
-                  ? 'Create your competitor profile to enter tournaments and climb the rankings'
-                  : 'Access your competitor dashboard, scheduled fixtures, and ELO rating'}
+                No account required — you can browse everything as a guest or sign in optionally.
               </p>
             </div>
           </div>
@@ -186,23 +163,20 @@ export function AuthModal({
           </button>
         </div>
 
-        {/* Tab Switcher - Fixed */}
+        {/* Guest Continue Banner */}
+        <div className="px-4 sm:px-5 pt-3 shrink-0">
+          <button
+            type="button"
+            onClick={onClose}
+            className="w-full py-2 px-3 rounded-lg border border-primary/30 bg-primary/10 text-primary text-xs font-bold flex items-center justify-center gap-1.5 hover:bg-primary/15 transition"
+          >
+            <Sparkles className="w-3.5 h-3.5" /> Continue as Guest (View All Leagues, Tournaments &amp; Rankings)
+          </button>
+        </div>
+
+        {/* Tab Switcher */}
         <div className="px-4 sm:px-5 pt-3 shrink-0">
           <div className="grid grid-cols-2 gap-1 p-1 bg-secondary/60 rounded-lg border border-border/60">
-            <button
-              type="button"
-              onClick={() => {
-                setMode('register');
-                setErrorMsg(null);
-              }}
-              className={`py-2 text-xs font-bold rounded-md transition ${
-                mode === 'register'
-                  ? 'bg-primary text-primary-foreground shadow'
-                  : 'text-muted-foreground hover:text-foreground'
-              }`}
-            >
-              New Competitor (Register)
-            </button>
             <button
               type="button"
               onClick={() => {
@@ -215,14 +189,27 @@ export function AuthModal({
                   : 'text-muted-foreground hover:text-foreground'
               }`}
             >
-              Existing Player (Sign In)
+              Sign In
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setMode('register');
+                setErrorMsg(null);
+              }}
+              className={`py-2 text-xs font-bold rounded-md transition ${
+                mode === 'register'
+                  ? 'bg-primary text-primary-foreground shadow'
+                  : 'text-muted-foreground hover:text-foreground'
+              }`}
+            >
+              Create Profile (Optional)
             </button>
           </div>
         </div>
 
         {/* Scrollable Form Body */}
         <div className="flex-1 overflow-y-auto p-4 sm:p-5 pt-3 space-y-3.5">
-          {/* Status Messages */}
           {errorMsg && (
             <div className="p-3 rounded-lg bg-destructive/15 border border-destructive/30 text-xs text-destructive flex items-start gap-2">
               <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
@@ -237,19 +224,17 @@ export function AuthModal({
             </div>
           )}
 
-          {/* REGISTER FORM */}
           {mode === 'register' ? (
             <form onSubmit={handleRegister} className="space-y-3.5">
-              {/* Name & Gamer Tag */}
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div className="space-y-1">
                   <label className="text-xs font-semibold text-muted-foreground flex items-center gap-1">
-                    <User className="w-3.5 h-3.5 text-primary" /> Full Name
+                    <User className="w-3.5 h-3.5 text-primary" /> Player Name
                   </label>
                   <input
                     type="text"
                     required
-                    placeholder="Enter your full name"
+                    placeholder="e.g. Alex striker"
                     value={regName}
                     onChange={(e) => setRegName(e.target.value)}
                     className="w-full text-xs rounded-lg bg-secondary border border-border px-3 py-2 text-foreground focus:border-primary focus:outline-none"
@@ -258,12 +243,11 @@ export function AuthModal({
 
                 <div className="space-y-1">
                   <label className="text-xs font-semibold text-muted-foreground flex items-center gap-1">
-                    <Gamepad2 className="w-3.5 h-3.5 text-primary" /> Gamer Tag / EA ID
+                    <Gamepad2 className="w-3.5 h-3.5 text-primary" /> Gamer Tag <span className="text-[10px] opacity-70">(optional)</span>
                   </label>
                   <input
                     type="text"
-                    required
-                    placeholder="Enter your gamer tag"
+                    placeholder="Optional handle or EA ID"
                     value={regUsername}
                     onChange={(e) => setRegUsername(e.target.value)}
                     className="w-full text-xs rounded-lg bg-secondary border border-border px-3 py-2 text-foreground focus:border-primary focus:outline-none"
@@ -271,20 +255,17 @@ export function AuthModal({
                 </div>
               </div>
 
-              {/* Password Field */}
               <div className="space-y-1">
                 <label className="text-xs font-semibold text-muted-foreground flex items-center justify-between">
                   <span className="flex items-center gap-1">
-                    <KeyRound className="w-3.5 h-3.5 text-primary" /> Password
+                    <KeyRound className="w-3.5 h-3.5 text-primary" /> Password <span className="text-[10px] opacity-70">(optional)</span>
                   </span>
-                  <span className="text-[10px] text-muted-foreground">Min 4 characters</span>
+                  <span className="text-[10px] text-muted-foreground">Leave blank for quick sign-in</span>
                 </label>
                 <div className="relative">
                   <input
                     type={showPassword ? 'text' : 'password'}
-                    required
-                    minLength={4}
-                    placeholder="Create a secure password"
+                    placeholder="Optional password (min 4 chars)"
                     value={regPassword}
                     onChange={(e) => setRegPassword(e.target.value)}
                     className="w-full text-xs rounded-lg bg-secondary border border-border px-3 py-2 pr-9 text-foreground focus:border-primary focus:outline-none"
@@ -293,54 +274,22 @@ export function AuthModal({
                     type="button"
                     onClick={() => setShowPassword(!showPassword)}
                     className="absolute right-2.5 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-foreground"
-                    title={showPassword ? 'Hide password' : 'Show password'}
                   >
                     {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
                   </button>
                 </div>
               </div>
 
-              {/* Hostel Name & Room Number */}
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                <div className="space-y-1">
-                  <label className="text-xs font-semibold text-muted-foreground flex items-center gap-1">
-                    <Home className="w-3.5 h-3.5 text-primary" /> Hostel Name
-                  </label>
-                  <input
-                    type="text"
-                    required
-                    placeholder="e.g. Hall 4, Unity Hall, Atlantic..."
-                    value={regHostelName}
-                    onChange={(e) => setRegHostelName(e.target.value)}
-                    className="w-full text-xs rounded-lg bg-secondary border border-border px-3 py-2 text-foreground focus:border-primary focus:outline-none"
-                  />
-                </div>
-
-                <div className="space-y-1">
-                  <label className="text-xs font-semibold text-muted-foreground">
-                    Room Number
-                  </label>
-                  <input
-                    type="text"
-                    required
-                    placeholder="e.g. C-304 or B12"
-                    value={regRoomNumber}
-                    onChange={(e) => setRegRoomNumber(e.target.value)}
-                    className="w-full text-xs rounded-lg bg-secondary border border-border px-3 py-2 text-foreground focus:border-primary focus:outline-none"
-                  />
-                </div>
-              </div>
-
-              {/* Preferred Team (Clubs & National Teams) */}
               <div className="space-y-1">
                 <label className="text-xs font-semibold text-muted-foreground flex items-center gap-1">
-                  <Flag className="w-3.5 h-3.5 text-primary" /> Preferred Team (Club or National Team)
+                  <Flag className="w-3.5 h-3.5 text-primary" /> Favorite Team <span className="text-[10px] opacity-70">(optional)</span>
                 </label>
                 <select
                   value={regFavoriteTeam}
                   onChange={(e) => setRegFavoriteTeam(e.target.value)}
                   className="w-full text-xs rounded-lg bg-secondary border border-border px-3 py-2 text-foreground focus:border-primary focus:outline-none"
                 >
+                  <option value="">No preference / Decide later</option>
                   <optgroup label="── Top Club Teams ──">
                     {FC_TEAMS.clubs.map((c) => (
                       <option key={c.name} value={c.name}>
@@ -356,151 +305,43 @@ export function AuthModal({
                     ))}
                   </optgroup>
                 </select>
-                <p className="text-[10px] text-muted-foreground">
-                  Your profile&apos;s favorite team badge. You can pick a different team whenever you enter a specific tournament.
-                </p>
               </div>
 
-              {/* TERMS & CONDITIONS BOX - Collapsible Offline Console Rules */}
-              <div className="rounded-xl border border-border/80 bg-secondary/30 p-3 space-y-2">
-                <div className="flex items-center justify-between">
-                  <span className="text-xs font-bold text-foreground flex items-center gap-1.5">
-                    <Shield className="w-3.5 h-3.5 text-primary" /> Code of Conduct & Offline Console Rules
-                  </span>
-                  <div className="flex items-center gap-2.5">
-                    <button
-                      type="button"
-                      onClick={() => setIsFullTermsModalOpen(true)}
-                      className="text-[11px] text-primary hover:underline font-bold flex items-center gap-1 cursor-pointer"
-                      title="Read Full Official Document"
-                    >
-                      <FileText className="w-3.5 h-3.5" /> Full Agreement
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setShowTermsModal(!showTermsModal)}
-                      className="text-[11px] text-muted-foreground hover:text-foreground font-semibold flex items-center gap-1 cursor-pointer"
-                    >
-                      {showTermsModal ? (
-                        <>
-                          Hide <ChevronUp className="w-3.5 h-3.5" />
-                        </>
-                      ) : (
-                        <>
-                          Summary <ChevronDown className="w-3.5 h-3.5" />
-                        </>
-                      )}
-                    </button>
-                  </div>
-                </div>
-
-                {showTermsModal ? (
-                  /* Expanded Detailed Offline Rules */
-                  <div className="text-[11px] text-muted-foreground leading-relaxed space-y-2 bg-background/60 rounded-lg p-3 border border-border/40 max-h-44 overflow-y-auto animate-in fade-in">
-                    <div>
-                      <strong className="text-foreground">1. In-Person Console Integrity & Fair Play:</strong>
-                      <p className="mt-0.5 text-muted-foreground">
-                        • Matches are played <strong>offline in person</strong> on a shared console.<br />
-                        • <strong>No pausing during active open play</strong> or opponent attacks. Pauses are strictly permitted ONLY when the ball is out of play (throw-in, goal kick, corner kick, injury, or half-time). Max 3 pauses (30s) per match.<br />
-                        • <strong>No touching the console power button</strong>, pulling cables, or unplugging controllers. Doing so results in an immediate default loss.<br />
-                        • Default competitive settings apply (Tactical Defending only, normal game speed, default gameplay sliders).
-                      </p>
-                    </div>
-                    <div>
-                      <strong className="text-foreground">2. Hostel Room & Controller Respect:</strong>
-                      <p className="mt-0.5 text-muted-foreground">
-                        • Treat the host room, TV/monitor, console, and controllers with total respect.<br />
-                        • Zero tolerance for throwing or slamming controllers, hitting furniture, or aggressive behavior. Any equipment damage must be replaced immediately, plus a permanent league ban.
-                      </p>
-                    </div>
-                    <div>
-                      <strong className="text-foreground">3. Punctuality & Physical Attendance:</strong>
-                      <p className="mt-0.5 text-muted-foreground">
-                        • Players must physically arrive at the scheduled room within <strong>15 minutes</strong> of kickoff.<br />
-                        • Unexcused absence results in an automatic 3-0 walkover loss.
-                      </p>
-                    </div>
-                    <div>
-                      <strong className="text-foreground">4. Official Referee Score Recording:</strong>
-                      <p className="mt-0.5 text-muted-foreground">
-                        • The match referee / Tournament Admin will verify the final whistle stats screen on the TV and officially record the score. Admin rulings on disputes are final.
-                      </p>
-                    </div>
-                  </div>
-                ) : (
-                  /* Collapsed Summary */
-                  <div className="text-[11px] text-muted-foreground bg-background/40 rounded-lg px-2.5 py-1.5 border border-border/40 flex items-center justify-between">
-                    <span>Offline console rules: No pausing during active play, respect controllers/TV, and 15m arrival window.</span>
-                  </div>
-                )}
-
-                {/* MANDATORY CHECKBOX */}
-                <label className="flex items-start gap-2.5 cursor-pointer pt-1 group">
-                  <div className="relative flex items-center justify-center mt-0.5">
-                    <input
-                      type="checkbox"
-                      checked={termsAccepted}
-                      onChange={(e) => setTermsAccepted(e.target.checked)}
-                      className="sr-only"
-                    />
-                    <div
-                      className={`w-4 h-4 rounded border flex items-center justify-center transition ${
-                        termsAccepted
-                          ? 'bg-primary border-primary text-primary-foreground shadow'
-                          : 'border-border bg-secondary group-hover:border-primary/50'
-                      }`}
-                    >
-                      {termsAccepted && <Check className="w-3 h-3 stroke-[3]" />}
-                    </div>
-                  </div>
-                  <span className="text-[11px] font-medium text-foreground leading-tight">
-                    I have read and agree to the{' '}
-                    <button
-                      type="button"
-                      onClick={(e) => {
-                        e.preventDefault();
-                        e.stopPropagation();
-                        setIsFullTermsModalOpen(true);
-                      }}
-                      className="font-bold text-primary underline underline-offset-2 hover:text-primary/80 cursor-pointer inline"
-                    >
-                      Hostel FC Arena Terms & Conditions
-                    </button>{' '}
-                    and promise to abide by the Code of Conduct.
-                  </span>
-                </label>
+              <div className="flex items-center justify-between text-[11px] text-muted-foreground pt-1">
+                <span>Fair play rules apply in all arena matches.</span>
+                <button
+                  type="button"
+                  onClick={() => setIsFullTermsModalOpen(true)}
+                  className="text-primary hover:underline font-semibold flex items-center gap-1"
+                >
+                  <FileText className="w-3 h-3" /> Arena Guidelines
+                </button>
               </div>
 
-              {/* Submit Button */}
               <button
                 type="submit"
-                disabled={loading || !termsAccepted}
-                className={`w-full py-2.5 rounded-xl font-bold text-xs uppercase tracking-wider transition shadow flex items-center justify-center gap-2 ${
-                  termsAccepted && !loading
-                    ? 'bg-primary text-primary-foreground hover:bg-primary/90 cursor-pointer'
-                    : 'bg-muted text-muted-foreground cursor-not-allowed opacity-60'
-                }`}
+                disabled={loading}
+                className="w-full py-2.5 rounded-xl font-bold text-xs uppercase tracking-wider bg-primary text-primary-foreground hover:bg-primary/90 transition shadow flex items-center justify-center gap-2 cursor-pointer"
               >
                 {loading ? (
-                  <span>Creating Competitor Profile...</span>
+                  <span>Creating Profile...</span>
                 ) : (
                   <>
-                    <UserCheck className="w-4 h-4" /> Create Competitor Account
+                    <UserCheck className="w-4 h-4" /> Create Optional Profile
                   </>
                 )}
               </button>
             </form>
           ) : (
-            /* LOGIN FORM (Gamer Tag + Password) */
             <form onSubmit={handleLogin} className="space-y-3.5">
               <div className="space-y-1">
                 <label className="text-xs font-semibold text-muted-foreground flex items-center gap-1">
-                  <Gamepad2 className="w-3.5 h-3.5 text-primary" /> Gamer Tag / Username
+                  <Gamepad2 className="w-3.5 h-3.5 text-primary" /> Player Name or Gamer Tag
                 </label>
                 <input
                   type="text"
                   required
-                  placeholder="Enter your gamer tag or username"
+                  placeholder="Enter your name or gamer tag"
                   value={loginIdentifier}
                   onChange={(e) => setLoginIdentifier(e.target.value)}
                   className="w-full text-xs rounded-lg bg-secondary border border-border px-3 py-2 text-foreground focus:border-primary focus:outline-none"
@@ -509,12 +350,12 @@ export function AuthModal({
 
               <div className="space-y-1">
                 <label className="text-xs font-semibold text-muted-foreground flex items-center gap-1">
-                  <Lock className="w-3.5 h-3.5 text-primary" /> Password
+                  <Lock className="w-3.5 h-3.5 text-primary" /> Password <span className="text-[10px] opacity-70">(if set)</span>
                 </label>
                 <div className="relative">
                   <input
                     type={showLoginPassword ? 'text' : 'password'}
-                    placeholder="Enter your account password"
+                    placeholder="Leave blank if your profile has no password"
                     value={loginPassword}
                     onChange={(e) => setLoginPassword(e.target.value)}
                     className="w-full text-xs rounded-lg bg-secondary border border-border px-3 py-2 pr-9 text-foreground focus:border-primary focus:outline-none"
@@ -523,14 +364,12 @@ export function AuthModal({
                     type="button"
                     onClick={() => setShowLoginPassword(!showLoginPassword)}
                     className="absolute right-2.5 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-foreground"
-                    title={showLoginPassword ? 'Hide password' : 'Show password'}
                   >
                     {showLoginPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
                   </button>
                 </div>
               </div>
 
-              {/* Submit Button */}
               <button
                 type="submit"
                 disabled={loading}
@@ -540,7 +379,7 @@ export function AuthModal({
                   <span>Signing in...</span>
                 ) : (
                   <>
-                    <Lock className="w-4 h-4" /> Sign In to Arena
+                    <Lock className="w-4 h-4" /> Sign In
                   </>
                 )}
               </button>
@@ -549,13 +388,9 @@ export function AuthModal({
         </div>
       </div>
 
-      {/* Dedicated Terms & Conditions Document Modal */}
       <TermsModal
         isOpen={isFullTermsModalOpen}
         onClose={() => setIsFullTermsModalOpen(false)}
-        onAccept={() => {
-          setTermsAccepted(true);
-        }}
       />
     </div>
   );

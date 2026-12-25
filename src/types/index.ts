@@ -1,5 +1,16 @@
 export type UserRole = 'ADMIN' | 'PLAYER' | 'SPECTATOR';
 
+export interface PlayerStats {
+  matchesPlayed: number;
+  wins: number;
+  draws: number;
+  losses: number;
+  goalsScored: number;
+  goalsConceded: number;
+  tournamentsWon: number;
+  finalsReached: number;
+}
+
 export interface User {
   id: number;
   email: string;
@@ -8,23 +19,23 @@ export interface User {
   role: UserRole;
   avatarUrl?: string;
   bio?: string;
-  roomNumber?: string;
-  hostelBlock?: string;
-  hostelName?: string;
+  location?: string;
+  gamerTag?: string;
+  favoriteTeam?: string;
   eloRating: number;
-  stats?: {
-    matchesPlayed: number;
-    wins: number;
-    draws: number;
-    losses: number;
-    goalsScored: number;
-    goalsConceded: number;
-    tournamentsWon: number;
-    finalsReached: number;
-  };
+  stats?: PlayerStats;
 }
 
-export type TournamentFormat = 'LEAGUE' | 'KNOCKOUT' | 'GROUP_TO_KNOCKOUT' | 'HOME_AWAY';
+export type CompetitionType = 'TOURNAMENT' | 'LEAGUE';
+
+export type TournamentFormat =
+  | 'LEAGUE'
+  | 'HOME_AWAY'
+  | 'ROUND_ROBIN'
+  | 'SINGLE_ELIMINATION'
+  | 'DOUBLE_ELIMINATION'
+  | 'KNOCKOUT'
+  | 'GROUP_TO_KNOCKOUT';
 
 export type TournamentStatus =
   | 'DRAFT'
@@ -36,6 +47,7 @@ export type TournamentStatus =
 
 export type TeamSelectionRule =
   | 'EXCLUSIVE'
+  | 'OPEN'
   | 'UNRESTRICTED'
   | 'RESTRICTED'
   | 'MATCH_BY_MATCH'
@@ -46,14 +58,18 @@ export interface Tournament {
   title: string;
   slug: string;
   description: string;
-  format: TournamentFormat;
+  competitionType?: CompetitionType;
+  format: TournamentFormat | string;
   status: TournamentStatus;
-  teamSelectionRule: TeamSelectionRule;
+  teamSelectionRule: TeamSelectionRule | string;
   maxParticipants: number;
+  minParticipants?: number;
   currentParticipantsCount?: number;
   approvedParticipantsCount?: number;
   participantsCount?: number;
   pendingParticipantsCount?: number;
+  matchesCount?: number;
+  completedMatchesCount?: number;
   entryFee?: string;
   prizePool?: string;
   rules?: string;
@@ -79,17 +95,19 @@ export interface TournamentParticipant {
   tournamentId: number;
   userId: number;
   userName: string;
+  username?: string;
   userAvatar?: string;
-  hostelInfo?: string; // e.g. "Block B - Room 304"
-  teamName: string;    // e.g. "Real Madrid", "Arsenal"
+  playerTag?: string;
+  teamName: string;
   teamBadgeUrl?: string;
-  groupName?: string;  // e.g. "Group A"
-  seed?: number;
+  groupName?: string;
+  seed?: number | null;
   status: ParticipantStatus;
 }
 
 export type MatchStatus =
   | 'SCHEDULED'
+  | 'IN_PROGRESS'
   | 'PENDING_VERIFICATION'
   | 'DISPUTED'
   | 'COMPLETED'
@@ -110,10 +128,10 @@ export interface Match {
   id: number;
   tournamentId: number;
   tournamentTitle: string;
-  stage: string; // e.g. "Group Stage", "Quarter-Finals", "Semi-Finals", "Final"
+  stage: string;
   round: number;
-  matchNumber?: number;
-  groupName?: string;
+  matchNumber?: number | null;
+  groupName?: string | null;
   homeParticipant: TournamentParticipant;
   awayParticipant: TournamentParticipant;
   homeScore?: number | null;
@@ -124,9 +142,9 @@ export interface Match {
   submittedHomeScore?: number | null;
   submittedAwayScore?: number | null;
   proofScreenshotUrl?: string | null;
-  notes?: string;
-  scheduledTime?: string;
-  playedAt?: string;
+  notes?: string | null;
+  scheduledTime?: string | null;
+  playedAt?: string | null;
   disputes?: MatchDispute[];
 }
 
@@ -135,9 +153,10 @@ export interface Standing {
   tournamentId: number;
   participantId: number;
   participantName: string;
+  username?: string;
   userAvatar?: string;
   teamName: string;
-  groupName?: string;
+  groupName?: string | null;
   played: number;
   won: number;
   drawn: number;
@@ -146,6 +165,7 @@ export interface Standing {
   goalsAgainst: number;
   goalDifference: number;
   points: number;
+  form?: ('W' | 'D' | 'L')[];
 }
 
 export interface Announcement {

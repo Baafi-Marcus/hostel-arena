@@ -15,8 +15,9 @@ import {
   LayoutDashboard,
   Clock,
   AlertTriangle,
-  UserCheck,
+  UserPlus,
   PlusCircle,
+  Layers,
   X,
 } from 'lucide-react';
 import { TournamentCreateModal } from '@/components/TournamentCreateModal';
@@ -24,16 +25,15 @@ import { TournamentEditModal } from '@/components/TournamentEditModal';
 import { ApplicantReviewQueue } from '@/components/ApplicantReviewQueue';
 import { TournamentManagerTab } from '@/components/TournamentManagerTab';
 import { MatchesManagerTab } from '@/components/MatchesManagerTab';
+import { isLeagueFormat } from '@/lib/tournament-engine';
 import { Match, Tournament, User } from '@/types';
 import { cn } from '@/lib/utils';
 
 export default function AdminPage() {
-  // Authentication State (In-Memory ONLY - No localStorage)
   const [adminUser, setAdminUser] = useState<any>(null);
   const [isSetup, setIsSetup] = useState<boolean | null>(null);
   const [checkingStatus, setCheckingStatus] = useState(true);
 
-  // Form states
   const [adminCode, setAdminCode] = useState('');
   const [confirmCode, setConfirmCode] = useState('');
   const [adminName, setAdminName] = useState('');
@@ -42,7 +42,6 @@ export default function AdminPage() {
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [successMsg, setSuccessMsg] = useState<string | null>(null);
 
-  // Admin Dashboard Workspace State
   const [sidebarTab, setSidebarTab] = useState<
     'overview' | 'disputes' | 'pending' | 'approvals' | 'tournaments' | 'fixtures'
   >('overview');
@@ -52,8 +51,8 @@ export default function AdminPage() {
   const [activeTournamentId, setActiveTournamentId] = useState<number>(1);
   const [editingTournament, setEditingTournament] = useState<any>(null);
   const [isCreateModalOpen, setIsCreateModalOpen] = useState(false);
+  const [createInitialType, setCreateInitialType] = useState<'TOURNAMENT' | 'LEAGUE'>('TOURNAMENT');
 
-  // Score Recording Modal State
   const [scoreModalMatch, setScoreModalMatch] = useState<any>(null);
   const [modalHomeScore, setModalHomeScore] = useState<number>(0);
   const [modalAwayScore, setModalAwayScore] = useState<number>(0);
@@ -61,14 +60,13 @@ export default function AdminPage() {
   const [modalNotes, setModalNotes] = useState<string>('');
   const [savingScore, setSavingScore] = useState(false);
 
-  // Check setup status on load
   const checkAdminStatus = async () => {
     try {
       setCheckingStatus(true);
       const res = await fetch('/api/admin/auth');
       const data = await res.json();
       setIsSetup(Boolean(data.isSetup));
-    } catch (err: any) {
+    } catch {
       setErrorMsg('Failed to check administrative security status.');
     } finally {
       setCheckingStatus(false);
@@ -79,7 +77,6 @@ export default function AdminPage() {
     checkAdminStatus();
   }, []);
 
-  // Fetch Live Data once admin is authenticated
   const fetchAdminData = async () => {
     try {
       const [tRes, mRes, uRes] = await Promise.all([
@@ -90,7 +87,11 @@ export default function AdminPage() {
 
       if (tRes.tournaments) {
         setTournaments(tRes.tournaments);
-        if (tRes.tournaments[0]?.id) setActiveTournamentId(tRes.tournaments[0].id);
+        if (tRes.tournaments.length > 0) {
+          setActiveTournamentId((prev) =>
+            tRes.tournaments.some((t: any) => t.id === prev) ? prev : tRes.tournaments[0].id
+          );
+        }
       }
       if (mRes.matches) setMatches(mRes.matches);
       if (uRes.users) setUsersList(uRes.users);
@@ -105,7 +106,6 @@ export default function AdminPage() {
     }
   }, [adminUser]);
 
-  // Handle First-Time Setup
   const handleSetup = async (e: React.FormEvent) => {
     e.preventDefault();
     setErrorMsg(null);
@@ -127,7 +127,7 @@ export default function AdminPage() {
         body: JSON.stringify({
           action: 'setup',
           adminCode,
-          adminName: adminName.trim() || 'Tournament Director',
+          adminName: adminName.trim() || 'Arena Director',
         }),
       });
 
@@ -138,7 +138,7 @@ export default function AdminPage() {
       setTimeout(() => {
         setAdminUser(data.admin);
         setIsSetup(true);
-      }, 1000);
+      }, 800);
     } catch (err: any) {
       setErrorMsg(err.message);
     } finally {
@@ -146,7 +146,6 @@ export default function AdminPage() {
     }
   };
 
-  // Handle Security Code Login
   const handleLogin = async (e: React.FormEvent) => {
     e.preventDefault();
     setErrorMsg(null);
@@ -168,7 +167,7 @@ export default function AdminPage() {
       setSuccessMsg('Access granted. Unlocking Command Center...');
       setTimeout(() => {
         setAdminUser(data.admin);
-      }, 800);
+      }, 600);
     } catch (err: any) {
       setErrorMsg(err.message);
     } finally {
@@ -176,17 +175,15 @@ export default function AdminPage() {
     }
   };
 
-  // Handle Opening Score Modal
   const handleOpenScoreModal = (match: any) => {
     if (!match) return;
     setScoreModalMatch(match);
     setModalHomeScore(match.homeScore !== null && match.homeScore !== undefined ? match.homeScore : 0);
     setModalAwayScore(match.awayScore !== null && match.awayScore !== undefined ? match.awayScore : 0);
-    setModalStatus(match.status === 'COMPLETED' ? 'COMPLETED' : 'COMPLETED');
+    setModalStatus('COMPLETED');
     setModalNotes(match.notes ?? '');
   };
 
-  // Handle Admin Saving Score
   const handleSaveScore = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!scoreModalMatch) return;
@@ -224,17 +221,16 @@ export default function AdminPage() {
     setSuccessMsg(null);
   };
 
-  // Helper counts
   const pendingApplicantsCount = tournaments.reduce(
     (acc, t: any) => acc + (t.pendingParticipantsCount || 0),
     0
   );
+  const leaguesCount = tournaments.filter((t) => isLeagueFormat(t.format, t.rules)).length;
   const disputedMatches = matches.filter((m) => m.status === 'DISPUTED');
   const pendingMatches = matches.filter(
     (m) => (m.status as string) === 'PENDING_VERIFICATION' || (m.status as string) === 'AWAITING_CONFIRMATION'
   );
 
-  // Loading spinner during check
   if (checkingStatus) {
     return (
       <div className="min-h-screen bg-background flex flex-col items-center justify-center p-4">
@@ -248,25 +244,19 @@ export default function AdminPage() {
     );
   }
 
-  // ==========================================
-  // VIEW 1: GATEWAY (SETUP OR PASSCODE LOGIN)
-  // ==========================================
   if (!adminUser) {
     return (
       <div className="min-h-screen bg-background flex flex-col items-center justify-center p-4">
-        {/* Back Link */}
         <Link
           href="/"
           className="inline-flex items-center gap-1.5 text-xs font-semibold text-muted-foreground hover:text-foreground mb-6 transition"
         >
-          <ArrowLeft className="w-3.5 h-3.5" /> Return to Public Hostel Arena
+          <ArrowLeft className="w-3.5 h-3.5" /> Return to FOOTY ARENA
         </Link>
 
         <div className="w-full max-w-md rounded-2xl bg-card border border-border p-6 sm:p-8 shadow-2xl relative overflow-hidden">
-          {/* Top Glow Accent */}
           <div className="absolute top-0 left-0 right-0 h-1 bg-gradient-to-r from-primary via-accent to-primary" />
 
-          {/* Header */}
           <div className="text-center space-y-2 mb-6">
             <div className="w-14 h-14 rounded-2xl bg-primary/10 border border-primary/20 flex items-center justify-center text-primary mx-auto shadow-inner">
               <Shield className="w-7 h-7" />
@@ -276,12 +266,11 @@ export default function AdminPage() {
             </h1>
             <p className="text-xs text-muted-foreground max-w-xs mx-auto">
               {isSetup
-                ? 'Enter your private tournament director security passcode to unlock the command center.'
-                : 'Welcome! As the first administrator, create your master security code for the domain.'}
+                ? 'Enter your private arena director passcode to unlock the command center.'
+                : 'Welcome! Create your master security code to manage tournaments, leagues, and players.'}
             </p>
           </div>
 
-          {/* Alerts */}
           {errorMsg && (
             <div className="mb-4 p-3 rounded-lg bg-destructive/10 border border-destructive/30 text-destructive text-xs flex items-center gap-2">
               <AlertCircle className="w-4 h-4 shrink-0" />
@@ -296,7 +285,6 @@ export default function AdminPage() {
             </div>
           )}
 
-          {/* FORM: FIRST-TIME SETUP */}
           {!isSetup ? (
             <form onSubmit={handleSetup} className="space-y-4">
               <div className="space-y-1">
@@ -318,7 +306,7 @@ export default function AdminPage() {
                   <input
                     type={showCode ? 'text' : 'password'}
                     required
-                    placeholder="Enter new admin code (e.g. 7749 or secret password)"
+                    placeholder="Enter new admin code"
                     value={adminCode}
                     onChange={(e) => setAdminCode(e.target.value)}
                     className="w-full text-xs rounded-lg bg-secondary border border-border px-3 py-2.5 pr-9 text-foreground focus:border-primary focus:outline-none"
@@ -354,7 +342,6 @@ export default function AdminPage() {
               </button>
             </form>
           ) : (
-            /* FORM: PASSCODE LOGIN */
             <form onSubmit={handleLogin} className="space-y-4">
               <div className="space-y-1">
                 <label className="text-xs font-semibold text-muted-foreground flex items-center gap-1">
@@ -392,7 +379,7 @@ export default function AdminPage() {
 
           <div className="mt-6 pt-4 border-t border-border/80 text-center">
             <span className="text-[11px] text-muted-foreground">
-              Hostel FC Arena &middot; Private Administrative Portal
+              FOOTY ARENA &middot; Private Administrative Portal
             </span>
           </div>
         </div>
@@ -400,21 +387,21 @@ export default function AdminPage() {
     );
   }
 
-  // ==========================================
-  // VIEW 2: AUTHENTICATED ADMIN COMMAND CENTER
-  // ==========================================
   return (
     <div className="min-h-screen bg-background flex flex-col text-foreground font-sans selection:bg-primary selection:text-primary-foreground">
-      {/* Top Admin Navbar */}
       <header className="sticky top-0 z-40 border-b border-border bg-background/90 backdrop-blur">
         <div className="mx-auto flex h-16 max-w-7xl items-center justify-between px-4">
           <div className="flex items-center gap-3">
-            <div className="w-9 h-9 rounded bg-primary/20 border border-primary/30 flex items-center justify-center text-primary font-bold">
-              <Shield className="w-5 h-5" />
+            <div className="w-9 h-9 rounded-full bg-black overflow-hidden border border-primary/40 flex items-center justify-center shrink-0">
+              <img
+                src="/footy-arena-logo.jpeg"
+                alt="Footy Arena Logo"
+                className="w-full h-full object-cover"
+              />
             </div>
             <div>
               <span className="font-display text-lg tracking-wider uppercase">
-                HOSTEL FC <span className="text-primary">ARENA</span>
+                FOOTY <span className="text-primary">ARENA</span>
               </span>
               <span className="ml-2 text-[10px] bg-primary/20 text-primary font-bold uppercase tracking-wider px-2 py-0.5 rounded">
                 Admin Control Room
@@ -439,9 +426,7 @@ export default function AdminPage() {
         </div>
       </header>
 
-      {/* Main Workspace */}
       <div className="mx-auto max-w-7xl px-4 py-8 flex-1 w-full flex flex-col md:flex-row gap-8">
-        {/* Sidebar */}
         <aside className="w-full md:w-64 shrink-0 space-y-6">
           <div className="rounded-lg border border-border bg-card p-4 space-y-3">
             <div className="flex items-center gap-3 pb-3 border-b border-border">
@@ -472,22 +457,52 @@ export default function AdminPage() {
               </button>
 
               <button
-                onClick={() => setSidebarTab('disputes')}
+                onClick={() => setSidebarTab('tournaments')}
                 className={cn(
                   'w-full flex items-center justify-between px-3 py-2 rounded-md text-xs font-semibold uppercase tracking-wider transition-colors',
-                  sidebarTab === 'disputes'
+                  sidebarTab === 'tournaments'
                     ? 'bg-primary text-primary-foreground font-bold'
                     : 'text-muted-foreground hover:bg-secondary hover:text-foreground'
                 )}
               >
                 <span className="flex items-center gap-2">
-                  <AlertTriangle className="w-4 h-4" /> Contested Disputes
+                  <Trophy className="w-4 h-4" /> Cups &amp; Leagues
                 </span>
-                {disputedMatches.length > 0 && (
-                  <span className="px-1.5 py-0.5 rounded-full text-[10px] font-bold bg-destructive text-destructive-foreground">
-                    {disputedMatches.length}
+                <span className="text-[10px] opacity-70">{tournaments.length}</span>
+              </button>
+
+              <button
+                onClick={() => setSidebarTab('approvals')}
+                className={cn(
+                  'w-full flex items-center justify-between px-3 py-2 rounded-md text-xs font-semibold uppercase tracking-wider transition-colors',
+                  sidebarTab === 'approvals'
+                    ? 'bg-primary text-primary-foreground font-bold'
+                    : 'text-muted-foreground hover:bg-secondary hover:text-foreground'
+                )}
+              >
+                <span className="flex items-center gap-2">
+                  <UserPlus className="w-4 h-4" /> Players &amp; Roster
+                </span>
+                {pendingApplicantsCount > 0 && (
+                  <span className="px-1.5 py-0.5 rounded-full text-[10px] font-extrabold bg-amber-400 text-black">
+                    {pendingApplicantsCount}
                   </span>
                 )}
+              </button>
+
+              <button
+                onClick={() => setSidebarTab('fixtures')}
+                className={cn(
+                  'w-full flex items-center justify-between px-3 py-2 rounded-md text-xs font-semibold uppercase tracking-wider transition-colors',
+                  sidebarTab === 'fixtures'
+                    ? 'bg-primary text-primary-foreground font-bold'
+                    : 'text-muted-foreground hover:bg-secondary hover:text-foreground'
+                )}
+              >
+                <span className="flex items-center gap-2">
+                  <PlusCircle className="w-4 h-4" /> Fixtures &amp; Scores
+                </span>
+                <span className="text-[10px] opacity-70">{matches.length}</span>
               </button>
 
               <button
@@ -510,95 +525,79 @@ export default function AdminPage() {
               </button>
 
               <button
-                onClick={() => setSidebarTab('approvals')}
+                onClick={() => setSidebarTab('disputes')}
                 className={cn(
                   'w-full flex items-center justify-between px-3 py-2 rounded-md text-xs font-semibold uppercase tracking-wider transition-colors',
-                  sidebarTab === 'approvals'
+                  sidebarTab === 'disputes'
                     ? 'bg-primary text-primary-foreground font-bold'
                     : 'text-muted-foreground hover:bg-secondary hover:text-foreground'
                 )}
               >
                 <span className="flex items-center gap-2">
-                  <UserCheck className="w-4 h-4" /> Applicant Reviews
+                  <AlertTriangle className="w-4 h-4" /> Contested Disputes
                 </span>
-                {pendingApplicantsCount > 0 && (
-                  <span className="px-1.5 py-0.5 rounded-full text-[10px] font-extrabold bg-amber-400 text-black">
-                    {pendingApplicantsCount}
+                {disputedMatches.length > 0 && (
+                  <span className="px-1.5 py-0.5 rounded-full text-[10px] font-bold bg-destructive text-destructive-foreground">
+                    {disputedMatches.length}
                   </span>
                 )}
               </button>
-
-              <button
-                onClick={() => setSidebarTab('tournaments')}
-                className={cn(
-                  'w-full flex items-center justify-between px-3 py-2 rounded-md text-xs font-semibold uppercase tracking-wider transition-colors',
-                  sidebarTab === 'tournaments'
-                    ? 'bg-primary text-primary-foreground font-bold'
-                    : 'text-muted-foreground hover:bg-secondary hover:text-foreground'
-                )}
-              >
-                <span className="flex items-center gap-2">
-                  <Trophy className="w-4 h-4" /> Tournaments (CRUD)
-                </span>
-                <span className="text-[10px] opacity-70">{tournaments.length}</span>
-              </button>
-
-              <button
-                onClick={() => setSidebarTab('fixtures')}
-                className={cn(
-                  'w-full flex items-center justify-between px-3 py-2 rounded-md text-xs font-semibold uppercase tracking-wider transition-colors',
-                  sidebarTab === 'fixtures'
-                    ? 'bg-primary text-primary-foreground font-bold'
-                    : 'text-muted-foreground hover:bg-secondary hover:text-foreground'
-                )}
-              >
-                <span className="flex items-center gap-2">
-                  <PlusCircle className="w-4 h-4" /> Fixtures &amp; Matches
-                </span>
-                <span className="text-[10px] opacity-70">{matches.length}</span>
-              </button>
             </nav>
 
-            <div className="pt-2 border-t border-border">
+            <div className="pt-2 border-t border-border space-y-2">
               <button
-                onClick={() => setIsCreateModalOpen(true)}
+                onClick={() => {
+                  setCreateInitialType('TOURNAMENT');
+                  setIsCreateModalOpen(true);
+                }}
+                className="w-full py-2 rounded-md bg-primary text-primary-foreground text-xs font-bold uppercase tracking-wider hover:bg-primary/90 transition flex items-center justify-center gap-1.5 shadow"
+              >
+                <PlusCircle className="w-4 h-4" /> Create Tournament
+              </button>
+              <button
+                onClick={() => {
+                  setCreateInitialType('LEAGUE');
+                  setIsCreateModalOpen(true);
+                }}
                 className="w-full py-2 rounded-md bg-accent text-accent-foreground text-xs font-bold uppercase tracking-wider hover:bg-accent/90 transition flex items-center justify-center gap-1.5 shadow"
               >
-                <PlusCircle className="w-4 h-4" /> Create Cup
+                <Layers className="w-4 h-4" /> Create League
               </button>
             </div>
           </div>
         </aside>
 
-        {/* Content Pane */}
         <main className="flex-1 min-w-0 space-y-6">
           {sidebarTab === 'overview' && (
             <div className="space-y-6">
               <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
                 <div className="p-4 rounded-lg border border-border bg-card">
-                  <div className="text-xs uppercase font-semibold text-muted-foreground">Competitors</div>
+                  <div className="text-xs uppercase font-semibold text-muted-foreground">Players</div>
                   <div className="font-display text-3xl text-primary mt-1">{usersList.length}</div>
                 </div>
                 <div className="p-4 rounded-lg border border-border bg-card">
                   <div className="text-xs uppercase font-semibold text-muted-foreground">Tournaments</div>
-                  <div className="font-display text-3xl text-foreground mt-1">{tournaments.length}</div>
+                  <div className="font-display text-3xl text-foreground mt-1">
+                    {tournaments.length - leaguesCount}
+                  </div>
+                </div>
+                <div className="p-4 rounded-lg border border-border bg-card">
+                  <div className="text-xs uppercase font-semibold text-muted-foreground">Leagues</div>
+                  <div className="font-display text-3xl text-accent mt-1">{leaguesCount}</div>
                 </div>
                 <div className="p-4 rounded-lg border border-border bg-card">
                   <div className="text-xs uppercase font-semibold text-muted-foreground">Matches Total</div>
                   <div className="font-display text-3xl text-foreground mt-1">{matches.length}</div>
                 </div>
-                <div className="p-4 rounded-lg border border-border bg-card">
-                  <div className="text-xs uppercase font-semibold text-muted-foreground">Pending Applicants</div>
-                  <div className="font-display text-3xl text-amber-400 mt-1">{pendingApplicantsCount}</div>
-                </div>
               </div>
 
-              {/* Tournament Selector & Manager */}
               <div className="rounded-lg border border-border bg-card p-6">
-                <h2 className="font-display text-xl uppercase tracking-wider mb-4">Active Competitions</h2>
                 <TournamentManagerTab
                   tournaments={tournaments}
-                  onOpenCreate={() => setIsCreateModalOpen(true)}
+                  onOpenCreate={(type = 'TOURNAMENT') => {
+                    setCreateInitialType(type);
+                    setIsCreateModalOpen(true);
+                  }}
                   onOpenEdit={(t) => setEditingTournament(t)}
                   onOpenReview={(tId) => {
                     setActiveTournamentId(tId);
@@ -620,6 +619,8 @@ export default function AdminPage() {
               tournaments={tournaments}
               activeTournamentId={activeTournamentId}
               onSelectTournament={(id) => setActiveTournamentId(id)}
+              existingPlayers={usersList}
+              onRosterUpdated={fetchAdminData}
               onFixturesGenerated={() => {
                 fetchAdminData();
                 setSidebarTab('fixtures');
@@ -630,7 +631,10 @@ export default function AdminPage() {
           {sidebarTab === 'tournaments' && (
             <TournamentManagerTab
               tournaments={tournaments}
-              onOpenCreate={() => setIsCreateModalOpen(true)}
+              onOpenCreate={(type = 'TOURNAMENT') => {
+                setCreateInitialType(type);
+                setIsCreateModalOpen(true);
+              }}
               onOpenEdit={(t) => setEditingTournament(t)}
               onOpenReview={(tId) => {
                 setActiveTournamentId(tId);
@@ -650,6 +654,7 @@ export default function AdminPage() {
               matches={matches as any}
               tournaments={tournaments}
               activeTournamentId={activeTournamentId}
+              onSelectTournament={(id) => setActiveTournamentId(id)}
               onRefreshMatches={fetchAdminData}
               onOpenMatchModal={handleOpenScoreModal}
             />
@@ -667,6 +672,7 @@ export default function AdminPage() {
                   matches={disputedMatches as any}
                   tournaments={tournaments}
                   activeTournamentId={activeTournamentId}
+                  onSelectTournament={(id) => setActiveTournamentId(id)}
                   onRefreshMatches={fetchAdminData}
                   onOpenMatchModal={handleOpenScoreModal}
                 />
@@ -686,6 +692,7 @@ export default function AdminPage() {
                   matches={pendingMatches as any}
                   tournaments={tournaments}
                   activeTournamentId={activeTournamentId}
+                  onSelectTournament={(id) => setActiveTournamentId(id)}
                   onRefreshMatches={fetchAdminData}
                   onOpenMatchModal={handleOpenScoreModal}
                 />
@@ -695,12 +702,18 @@ export default function AdminPage() {
         </main>
       </div>
 
-      {/* Modals */}
       <TournamentCreateModal
         isOpen={isCreateModalOpen}
+        initialType={createInitialType}
         currentUserId={adminUser?.id || 1}
         onClose={() => setIsCreateModalOpen(false)}
-        onCreated={fetchAdminData}
+        onCreated={async (newT) => {
+          await fetchAdminData();
+          if (newT?.id) {
+            setActiveTournamentId(newT.id);
+            setSidebarTab('approvals');
+          }
+        }}
       />
 
       {editingTournament && (
@@ -716,7 +729,6 @@ export default function AdminPage() {
         />
       )}
 
-      {/* Admin Score Recording Modal */}
       {scoreModalMatch && (
         <div className="fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex items-center justify-center p-4">
           <div className="bg-card border border-border rounded-xl w-full max-w-lg p-6 shadow-2xl space-y-5 animate-in fade-in zoom-in-95">
@@ -725,11 +737,11 @@ export default function AdminPage() {
                 <div className="flex items-center gap-2">
                   <Shield className="w-4 h-4 text-primary" />
                   <span className="text-xs font-bold uppercase tracking-wider text-primary">
-                    Tournament Director Official Scoring
+                    Official Match Scoring
                   </span>
                 </div>
                 <h3 className="font-display text-2xl tracking-wide mt-1">
-                  Record Match #{scoreModalMatch.id}
+                  Record Match #{scoreModalMatch.matchNumber ?? scoreModalMatch.id}
                 </h3>
                 <p className="text-xs text-muted-foreground">
                   {scoreModalMatch.stage} {scoreModalMatch.groupName ? `· ${scoreModalMatch.groupName}` : ''}
@@ -744,10 +756,8 @@ export default function AdminPage() {
             </div>
 
             <form onSubmit={handleSaveScore} className="space-y-5">
-              {/* Scoreline Box */}
               <div className="rounded-xl border border-border bg-secondary/30 p-4">
                 <div className="grid grid-cols-[1fr_auto_1fr] items-center gap-3">
-                  {/* Home */}
                   <div className="space-y-2 text-center">
                     <div className="font-bold text-sm truncate">
                       {scoreModalMatch.homeParticipant?.userName || 'Home Player'}
@@ -766,12 +776,10 @@ export default function AdminPage() {
                     />
                   </div>
 
-                  {/* Divider */}
                   <div className="text-center font-display text-xl text-muted-foreground px-2">
                     VS
                   </div>
 
-                  {/* Away */}
                   <div className="space-y-2 text-center">
                     <div className="font-bold text-sm truncate">
                       {scoreModalMatch.awayParticipant?.userName || 'Away Player'}
@@ -792,7 +800,6 @@ export default function AdminPage() {
                 </div>
               </div>
 
-              {/* Status Selector */}
               <div className="space-y-1">
                 <label className="text-xs font-semibold text-muted-foreground">Match Status</label>
                 <select
@@ -800,25 +807,23 @@ export default function AdminPage() {
                   onChange={(e) => setModalStatus(e.target.value)}
                   className="w-full text-xs rounded-lg bg-secondary border border-border px-3 py-2.5 text-foreground focus:border-primary focus:outline-none"
                 >
-                  <option value="COMPLETED">✅ COMPLETED (Official Result - Updates ELO & Standings)</option>
-                  <option value="IN_PROGRESS">⏱️ IN_PROGRESS (Live Match On Console)</option>
-                  <option value="SCHEDULED">📅 SCHEDULED (Pending Play)</option>
+                  <option value="COMPLETED">COMPLETED (Official Result — Updates Standings &amp; ELO)</option>
+                  <option value="IN_PROGRESS">IN_PROGRESS (Live Match)</option>
+                  <option value="SCHEDULED">SCHEDULED (Upcoming)</option>
                 </select>
               </div>
 
-              {/* Notes */}
               <div className="space-y-1">
-                <label className="text-xs font-semibold text-muted-foreground">Match Notes / Penalties (optional)</label>
+                <label className="text-xs font-semibold text-muted-foreground">Match Notes (optional)</label>
                 <input
                   type="text"
-                  placeholder="e.g. 2-2 FT, won 4-3 on penalties or Golden Goal"
+                  placeholder="e.g. 2-2 FT, won 4-3 on penalties"
                   value={modalNotes}
                   onChange={(e) => setModalNotes(e.target.value)}
                   className="w-full text-xs rounded-lg bg-secondary border border-border px-3 py-2 text-foreground focus:border-primary focus:outline-none"
                 />
               </div>
 
-              {/* Actions */}
               <div className="flex justify-end gap-2 pt-2 border-t border-border">
                 <button
                   type="button"
@@ -832,7 +837,7 @@ export default function AdminPage() {
                   disabled={savingScore}
                   className="px-5 py-2 rounded-lg text-xs font-bold bg-primary text-primary-foreground shadow hover:bg-primary/90 flex items-center gap-1.5 cursor-pointer"
                 >
-                  {savingScore ? 'Saving Score...' : 'Record & Finalize Score'}
+                  {savingScore ? 'Saving...' : 'Record & Finalize Score'}
                 </button>
               </div>
             </form>

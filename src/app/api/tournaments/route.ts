@@ -1,5 +1,6 @@
 import { NextResponse } from 'next/server';
 import { db } from '@/prisma/db';
+import { isLeagueFormat } from '@/lib/tournament-engine';
 
 export async function GET() {
   try {
@@ -10,13 +11,18 @@ export async function GET() {
     const enriched = tournaments.map((t) => {
       const tourneyParticipants = participants.filter((p) => p.tournamentId === t.id);
       const tourneyMatches = matches.filter((m) => m.tournamentId === t.id);
-      const approvedCount = tourneyParticipants.filter((p) => p.status === 'APPROVED' || p.status === 'CONFIRMED').length;
+      const approvedCount = tourneyParticipants.filter(
+        (p) => p.status === 'APPROVED' || p.status === 'CONFIRMED' || p.status === 'WINNER'
+      ).length;
       const pendingCount = tourneyParticipants.filter((p) => p.status === 'PENDING_APPROVAL').length;
+      const competitionType = isLeagueFormat(t.format, t.rules) ? 'LEAGUE' : 'TOURNAMENT';
 
       return {
         ...t,
+        competitionType,
         participantsCount: tourneyParticipants.length,
         approvedParticipantsCount: approvedCount,
+        currentParticipantsCount: approvedCount,
         pendingParticipantsCount: pendingCount,
         matchesCount: tourneyMatches.length,
         completedMatchesCount: tourneyMatches.filter((m) => m.status === 'COMPLETED').length,
@@ -34,40 +40,77 @@ export async function POST(request: Request) {
     const body = await request.json();
     const title = body.title?.trim();
     if (!title) {
-      return NextResponse.json({ error: 'Title is required' }, { status: 400 });
+      return NextResponse.json({ error: 'Competition title is required' }, { status: 400 });
     }
 
     const slug = body.slug || title.toLowerCase().replace(/[^a-z0-9]+/g, '-') + '-' + Date.now();
-    const format = body.format || 'GROUP_TO_KNOCKOUT';
+    const competitionType = body.competitionType === 'LEAGUE' ? 'LEAGUE' : 'TOURNAMENT';
+    const format = body.format || (competitionType === 'LEAGUE' ? 'LEAGUE' : 'GROUP_TO_KNOCKOUT');
     const maxParticipants = Number(body.maxParticipants) || 16;
-    const minParticipants = Number(body.minParticipants) || 4;
-    const entryFee = body.entryFee || 'Free';
-    const prizePool = body.prizePool || '₦0';
+    const minParticipants = Number(body.minParticipants) || 2;
+    const entryFee = body.entryFee?.trim() || 'Free';
+    const prizePool = body.prizePool?.trim() || 'Trophy';
     const teamSelectionRule = body.teamSelectionRule || 'EXCLUSIVE';
-    const description = body.description || '';
+    const description = body.description?.trim() || '';
     const bannerUrl = body.bannerUrl || null;
-    const adminId = Number(body.adminId) || 1; // Default to admin user id
+    const initialStatus = ['DRAFT', 'REGISTRATION_OPEN', 'REGISTRATION_CLOSED', 'IN_PROGRESS'].includes(body.status)
+      ? body.status
+      : 'DRAFT';
 
-    // Store custom rules JSON string
-    const rulesConfig = typeof body.rules === 'object' ? JSON.stringify(body.rules) : (body.rules || '{}');
+    // Ensure valid adminId FK in User table
+    let adminId = Number(body.adminId);
+    let adminUser = adminId ? await db.orm.public.User.where({ id: adminId }).first() : null;
+    if (!adminUser) {
+      adminUser = await db.orm.public.User.where({ role: 'ADMIN' }).first();
+    }
+    if (!adminUser) {
+      adminUser = await db.orm.public.User.create({
+        name: 'Arena Director',
+        username: 'arena_admin',
+        email: 'admin@footyarena.gg',
+        role: 'ADMIN',
+        eloRating: 1500,
+      });
+    }
+    adminId = adminUser.id;
+
+    let rulesObj: Record<string, any> = {};
+    if (typeof body.rules === 'object' && body.rules !== null) {
+      rulesObj = { ...body.rules };
+    } else if (typeof body.rules === 'string' && body.rules.trim()) {
+      try {
+        rulesObj = JSON.parse(body.rules);
+      } catch {
+        rulesObj = { customNotes: body.rules };
+      }
+    }
+    rulesObj.competitionType = competitionType;
 
     const tournament = await db.orm.public.Tournament.create({
       title,
       slug,
       description,
       format,
-      status: 'DRAFT', // Starts in DRAFT mode for Admin to review & open registration
+      status: initialStatus,
       teamSelectionRule,
       maxParticipants,
       minParticipants,
       entryFee,
       prizePool,
-      rules: rulesConfig,
+      rules: JSON.stringify(rulesObj),
       bannerUrl,
       adminId,
     });
 
-    return NextResponse.json({ tournament }, { status: 201 });
+    return NextResponse.json(
+      {
+        tournament: {
+          ...tournament,
+          competitionType,
+        },
+      },
+      { status: 201 }
+    );
   } catch (error: any) {
     return NextResponse.json({ error: error.message }, { status: 500 });
   }

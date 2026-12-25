@@ -2,14 +2,15 @@ import type { Metadata } from "next";
 import "./globals.css";
 
 export const metadata: Metadata = {
-  title: "Hostel FC Arena — FC 26 Hostel League",
-  description: "Live tournaments, results, standings and all-time rankings for the hostel's FC 26 players.",
+  title: "FOOTY ARENA — Football Gaming Leagues & Tournaments",
+  description: "Live football gaming leagues, knockout tournaments, fixtures, standings, and ELO rankings.",
   icons: {
     icon: [
-      { url: "/FC-26-Logo-Football-Video-game-8432.png", type: "image/png" },
+      { url: "/favicon.png", type: "image/png" },
+      { url: "/footy-arena-logo.jpeg", type: "image/jpeg" },
     ],
-    shortcut: "/FC-26-Logo-Football-Video-game-8432.png",
-    apple: "/FC-26-Logo-Football-Video-game-8432.png",
+    shortcut: "/favicon.png",
+    apple: "/favicon.png",
   },
 };
 
@@ -21,8 +22,8 @@ export default function RootLayout({
   return (
     <html lang="en" className="dark h-full antialiased">
       <head>
-        <link rel="icon" type="image/png" href="/FC-26-Logo-Football-Video-game-8432.png" />
-        <link rel="apple-touch-icon" href="/FC-26-Logo-Football-Video-game-8432.png" />
+        <link rel="icon" type="image/png" href="/favicon.png" />
+        <link rel="apple-touch-icon" href="/favicon.png" />
         <link rel="preconnect" href="https://fonts.googleapis.com" />
         <link rel="preconnect" href="https://fonts.gstatic.com" crossOrigin="anonymous" />
         <link

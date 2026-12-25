@@ -6,8 +6,123 @@ export async function GET(request: Request) {
     const { searchParams } = new URL(request.url);
     const includeAdmin = searchParams.get('includeAdmin') === 'true';
     const allUsers = await db.orm.public.User.all();
+    const allParticipants = await db.orm.public.TournamentParticipant.all();
+    const allMatches = await db.orm.public.Match.all();
+    const allTournaments = await db.orm.public.Tournament.all();
+
     const users = includeAdmin ? allUsers : allUsers.filter((u) => u.role !== 'ADMIN');
-    return NextResponse.json({ users });
+
+    // Map participantId -> userId
+    const partToUser = new Map(allParticipants.map((p) => [p.id, p.userId]));
+    const tourneyMap = new Map(allTournaments.map((t) => [t.id, t]));
+
+    // Build real stats per user from COMPLETED matches
+    const statsByUser = new Map<
+      number,
+      {
+        matchesPlayed: number;
+        wins: number;
+        draws: number;
+        losses: number;
+        goalsScored: number;
+        goalsConceded: number;
+        tournamentsWon: number;
+        finalsReached: number;
+      }
+    >();
+
+    const ensureStats = (userId: number) => {
+      if (!statsByUser.has(userId)) {
+        statsByUser.set(userId, {
+          matchesPlayed: 0,
+          wins: 0,
+          draws: 0,
+          losses: 0,
+          goalsScored: 0,
+          goalsConceded: 0,
+          tournamentsWon: 0,
+          finalsReached: 0,
+        });
+      }
+      return statsByUser.get(userId)!;
+    };
+
+    for (const m of allMatches) {
+      if (m.status !== 'COMPLETED' || m.homeScore === null || m.awayScore === null) continue;
+      const homeUserId = partToUser.get(m.homeParticipantId);
+      const awayUserId = partToUser.get(m.awayParticipantId);
+      const hs = m.homeScore;
+      const as = m.awayScore;
+
+      if (homeUserId) {
+        const st = ensureStats(homeUserId);
+        st.matchesPlayed += 1;
+        st.goalsScored += hs;
+        st.goalsConceded += as;
+        if (hs > as) st.wins += 1;
+        else if (hs === as) st.draws += 1;
+        else st.losses += 1;
+
+        if (m.stage === 'Final') {
+          st.finalsReached += 1;
+          const t = tourneyMap.get(m.tournamentId);
+          if (t?.status === 'COMPLETED' && hs > as) {
+            st.tournamentsWon += 1;
+          }
+        }
+      }
+
+      if (awayUserId) {
+        const st = ensureStats(awayUserId);
+        st.matchesPlayed += 1;
+        st.goalsScored += as;
+        st.goalsConceded += hs;
+        if (as > hs) st.wins += 1;
+        else if (as === hs) st.draws += 1;
+        else st.losses += 1;
+
+        if (m.stage === 'Final') {
+          st.finalsReached += 1;
+          const t = tourneyMap.get(m.tournamentId);
+          if (t?.status === 'COMPLETED' && as > hs) {
+            st.tournamentsWon += 1;
+          }
+        }
+      }
+    }
+
+    // Count explicit WINNER participant badges if not already counted via Final
+    for (const p of allParticipants) {
+      if (p.status === 'WINNER') {
+        const st = ensureStats(p.userId);
+        if (st.tournamentsWon === 0) st.tournamentsWon = 1;
+      }
+    }
+
+    const sanitized = users.map((u) => {
+      let favoriteTeam: string | undefined;
+      if (u.bio) {
+        try {
+          const parsed = JSON.parse(u.bio);
+          if (parsed?.team) favoriteTeam = parsed.team;
+        } catch {
+          // ignore plain text bio
+        }
+      }
+      return {
+        id: u.id,
+        name: u.name,
+        username: u.username,
+        email: u.email,
+        role: u.role,
+        avatarUrl: u.avatarUrl,
+        favoriteTeam,
+        eloRating: u.eloRating,
+        stats: ensureStats(u.id),
+      };
+    });
+
+    return NextResponse.json({ users: sanitized });
   } catch (error: any) {
     return NextResponse.json({ error: error.message }, { status: 500 });
   }
@@ -16,15 +131,45 @@ export async function GET(request: Request) {
 export async function POST(request: Request) {
   try {
     const body = await request.json();
+    const cleanName = body.name?.trim();
+    if (!cleanName) {
+      return NextResponse.json({ error: 'Player name is required' }, { status: 400 });
+    }
+
+    const allUsers = await db.orm.public.User.all();
+    const existingUsernames = new Set(allUsers.map((u) => u.username.toLowerCase()));
+    const existingEmails = new Set(allUsers.map((u) => u.email.toLowerCase()));
+
+    const baseRaw = (body.username || cleanName)
+      .trim()
+      .toLowerCase()
+      .replace(/[^a-z0-9_]+/g, '_')
+      .replace(/^_+|_+$/g, '') || 'player';
+
+    let uniqueUsername = baseRaw;
+    let idx = 2;
+    while (existingUsernames.has(uniqueUsername)) {
+      uniqueUsername = `${baseRaw}_${idx++}`;
+    }
+
+    let email = body.email?.trim().toLowerCase() || `${uniqueUsername}@footyarena.local`;
+    let eIdx = 2;
+    while (existingEmails.has(email)) {
+      email = `${uniqueUsername}_${eIdx++}@footyarena.local`;
+    }
+
     const newUser = await db.orm.public.User.create({
-      email: body.email,
-      username: body.username,
-      name: body.name,
+      email,
+      username: uniqueUsername,
+      name: cleanName,
       role: body.role || 'PLAYER',
-      roomNumber: body.roomNumber || null,
-      hostelBlock: body.hostelBlock || null,
-      eloRating: body.eloRating || 1200,
+      bio: JSON.stringify({
+        accountless: true,
+        team: body.favoriteTeam?.trim() || null,
+      }),
+      eloRating: Number(body.eloRating) || 1200,
     });
+
     return NextResponse.json({ user: newUser }, { status: 201 });
   } catch (error: any) {
     return NextResponse.json({ error: error.message }, { status: 400 });

@@ -20,9 +20,18 @@ export async function GET(request: Request) {
           p.id,
           {
             ...p,
-            user: u || null,
-            userName: u?.name || 'Competitor',
-            hostelInfo: u ? `${u.hostelBlock || 'Hostel'} - Room ${u.roomNumber || 'TBD'}` : 'TBD',
+            user: u
+              ? {
+                  id: u.id,
+                  name: u.name,
+                  username: u.username,
+                  eloRating: u.eloRating,
+                  role: u.role,
+                }
+              : null,
+            userName: u?.name || 'Player',
+            username: u?.username || '',
+            playerTag: u?.username ? `@${u.username}` : 'Competitor',
           },
         ];
       })
@@ -43,18 +52,22 @@ export async function GET(request: Request) {
 
       return {
         ...m,
-        tournamentTitle: tourney?.title || 'Tournament',
+        tournamentTitle: tourney?.title || 'Competition',
         homeParticipant: homeP || {
           id: m.homeParticipantId,
+          tournamentId: m.tournamentId,
+          userId: 0,
           userName: 'Player 1',
-          teamName: 'Team A',
-          hostelInfo: 'Hostel',
+          teamName: 'Home Team',
+          status: 'CONFIRMED',
         },
         awayParticipant: awayP || {
           id: m.awayParticipantId,
+          tournamentId: m.tournamentId,
+          userId: 0,
           userName: 'Player 2',
-          teamName: 'Team B',
-          hostelInfo: 'Hostel',
+          teamName: 'Away Team',
+          status: 'CONFIRMED',
         },
       };
     });
@@ -90,7 +103,7 @@ export async function POST(request: Request) {
 
     const created = await db.orm.public.Match.create({
       tournamentId: Number(tournamentId),
-      stage: stage || 'Knockout Stage',
+      stage: stage || 'Matchday 1',
       round: Number(round) || 1,
       matchNumber: matchNumber ? Number(matchNumber) : null,
       groupName: groupName || null,

@@ -20,23 +20,36 @@ export async function POST(request: Request) {
 
     const cleanIdentifier = identifier.trim().toLowerCase();
 
-    // Look up directly by username
     let user = await db.orm.public.User.where({ username: cleanIdentifier }).first();
     if (!user && cleanIdentifier.includes('@')) {
       user = await db.orm.public.User.where({ email: cleanIdentifier }).first();
     }
+    if (!user) {
+      const allUsers = await db.orm.public.User.all();
+      user = allUsers.find(
+        (u) => u.role !== 'ADMIN' && u.name.trim().toLowerCase() === cleanIdentifier
+      ) || null;
+    }
 
     if (!user) {
       return NextResponse.json(
-        { error: 'Account not found. Please check your gamer tag or create an account.' },
+        { error: 'Player profile not found. You can enter as a Guest or create an optional profile.' },
         { status: 404 }
       );
     }
 
-    // Verify password if user has password set in bio metadata
+    if (user.role === 'ADMIN') {
+      return NextResponse.json(
+        { error: 'Invalid gamer tag or password.' },
+        { status: 401 }
+      );
+    }
+
+    let favoriteTeam: string | null = null;
     if (user.bio) {
       try {
         const meta = JSON.parse(user.bio);
+        if (meta?.team) favoriteTeam = meta.team;
         if (meta && meta.pwd) {
           if (!password) {
             return NextResponse.json(
@@ -52,19 +65,9 @@ export async function POST(request: Request) {
             );
           }
         }
-      } catch (e) {
-        // Bio is plain text (legacy seed user), allow login
+      } catch {
+        // Legacy plain text bio without password
       }
-    }
-
-    // Admin accounts must not login via player login
-    if (user.role === 'ADMIN') {
-      return NextResponse.json(
-        {
-          error: 'Invalid gamer tag or password. Please check your credentials.',
-        },
-        { status: 401 }
-      );
     }
 
     return NextResponse.json({
@@ -74,10 +77,8 @@ export async function POST(request: Request) {
         name: user.name,
         username: user.username,
         role: user.role,
-        hostelBlock: user.hostelBlock,
-        hostelName: user.hostelBlock,
-        roomNumber: user.roomNumber,
         eloRating: user.eloRating,
+        favoriteTeam,
       },
     });
   } catch (error: any) {

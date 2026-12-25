@@ -20,7 +20,7 @@ export async function GET() {
         if (parsed && (parsed.adminCode || parsed.pwd)) {
           isSetup = true;
         }
-      } catch (e) {
+      } catch {
         // Plain text bio
       }
     }
@@ -47,26 +47,22 @@ export async function POST(request: Request) {
     const hashed = hashCode(adminCode);
 
     if (action === 'setup') {
-      // Find or create primary admin
       let admin = await db.orm.public.User.where({ role: 'ADMIN' }).first();
       if (!admin) {
         admin = await db.orm.public.User.create({
-          name: adminName?.trim() || 'Tournament Director',
+          name: adminName?.trim() || 'Arena Director',
           username: 'arena_admin',
-          email: 'admin@hostelfc.arena',
+          email: 'admin@footyarena.gg',
           role: 'ADMIN',
-          hostelBlock: 'Arena HQ',
-          roomNumber: 'Admin Room',
           eloRating: 1600,
         });
       }
 
-      // Store hashed security code in bio JSON metadata
       let meta: Record<string, any> = {};
       if (admin.bio) {
         try {
           meta = JSON.parse(admin.bio);
-        } catch (e) {}
+        } catch {}
       }
       meta.adminCode = hashed;
       meta.pwd = hashed;
@@ -103,7 +99,7 @@ export async function POST(request: Request) {
               matchedAdmin = a;
               break;
             }
-          } catch (e) {}
+          } catch {}
         }
       }
 

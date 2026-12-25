@@ -1,6 +1,10 @@
 import { NextResponse } from 'next/server';
 import { db } from '@/prisma/db';
-import { generateTournamentFixtures, TournamentRulesConfig } from '@/lib/tournament-engine';
+import {
+  generateTournamentFixtures,
+  isLeagueFormat,
+  parseCompetitionRules,
+} from '@/lib/tournament-engine';
 
 export async function POST(
   request: Request,
@@ -10,46 +14,33 @@ export async function POST(
     const { id } = await params;
     const tournamentId = parseInt(id, 10);
     if (isNaN(tournamentId)) {
-      return NextResponse.json({ error: 'Invalid tournament ID' }, { status: 400 });
+      return NextResponse.json({ error: 'Invalid competition ID' }, { status: 400 });
     }
 
     const tournament = await db.orm.public.Tournament.where({ id: tournamentId }).first();
     if (!tournament) {
-      return NextResponse.json({ error: 'Tournament not found' }, { status: 404 });
+      return NextResponse.json({ error: 'Competition not found' }, { status: 404 });
     }
 
-    // Retrieve approved participants
     const allParticipants = await db.orm.public.TournamentParticipant.all();
     const approvedParticipants = allParticipants.filter(
-      (p) => p.tournamentId === tournamentId && (p.status === 'APPROVED' || p.status === 'CONFIRMED')
+      (p) =>
+        p.tournamentId === tournamentId &&
+        (p.status === 'APPROVED' || p.status === 'CONFIRMED' || p.status === 'WINNER')
     );
 
-    if (approvedParticipants.length < (tournament.minParticipants || 2)) {
+    const minRequired = Math.max(2, tournament.minParticipants || 2);
+    if (approvedParticipants.length < minRequired) {
       return NextResponse.json(
         {
-          error: `Not enough approved players. Tournament requires at least ${tournament.minParticipants || 4} approved players (currently ${approvedParticipants.length} approved). Review applicant queue first!`,
+          error: `Need at least ${minRequired} players in the roster to generate fixtures (currently ${approvedParticipants.length}). Add players first!`,
         },
         { status: 400 }
       );
     }
 
-    // Parse admin rules
-    let rulesConfig: TournamentRulesConfig = {
-      legs: 1,
-      extraTime: 'CLASSIC',
-      penaltiesEnabled: true,
-    };
+    const rulesConfig = parseCompetitionRules(tournament.rules);
 
-    if (tournament.rules) {
-      try {
-        const parsed = JSON.parse(tournament.rules);
-        rulesConfig = { ...rulesConfig, ...parsed };
-      } catch (e) {
-        // use defaults
-      }
-    }
-
-    // Sort participants by seed if present
     const sortedParticipants = [...approvedParticipants].sort((a, b) => {
       if (a.seed && b.seed) return a.seed - b.seed;
       return a.id - b.id;
@@ -57,19 +48,25 @@ export async function POST(
 
     const participantIds = sortedParticipants.map((p) => p.id);
 
-    // Delete any old scheduled matches if regenerating
-    const existingMatches = await db.orm.public.Match.all();
-    for (const m of existingMatches.filter((m) => m.tournamentId === tournamentId)) {
+    // Delete old disputes and matches if regenerating
+    const existingMatches = (await db.orm.public.Match.all()).filter(
+      (m) => m.tournamentId === tournamentId
+    );
+    const existingMatchIds = new Set(existingMatches.map((m) => m.id));
+    const allDisputes = await db.orm.public.MatchDispute.all();
+    for (const d of allDisputes.filter((d) => existingMatchIds.has(d.matchId))) {
+      await db.orm.public.MatchDispute.where({ id: d.id }).delete();
+    }
+    for (const m of existingMatches) {
       await db.orm.public.Match.where({ id: m.id }).delete();
     }
 
-    // Delete any existing standings if regenerating
+    // Delete existing standings if regenerating
     const existingStandings = await db.orm.public.Standing.all();
     for (const s of existingStandings.filter((s) => s.tournamentId === tournamentId)) {
       await db.orm.public.Standing.where({ id: s.id }).delete();
     }
 
-    // Generate matches based on Admin configuration
     const fixturePlan = generateTournamentFixtures(
       tournament.format,
       rulesConfig,
@@ -77,6 +74,8 @@ export async function POST(
     );
 
     const createdMatches = [];
+    const participantGroupMap = new Map<number, string | null>();
+
     for (const fixture of fixturePlan) {
       const match = await db.orm.public.Match.create({
         tournamentId,
@@ -90,27 +89,30 @@ export async function POST(
         notes: fixture.notes || null,
       });
       createdMatches.push(match);
+
+      if (fixture.groupName) {
+        participantGroupMap.set(fixture.homeParticipantId, fixture.groupName);
+        participantGroupMap.set(fixture.awayParticipantId, fixture.groupName);
+      }
     }
 
-    // Initialize Standings if format has groups or is round-robin
-    if (tournament.format === 'GROUP_TO_KNOCKOUT' || tournament.format === 'ROUND_ROBIN') {
-      for (const fixture of fixturePlan) {
-        if (fixture.groupName) {
-          // Update participant groupName
-          await db.orm.public.TournamentParticipant.where({ id: fixture.homeParticipantId }).update({
-            groupName: fixture.groupName,
-          });
-          await db.orm.public.TournamentParticipant.where({ id: fixture.awayParticipantId }).update({
-            groupName: fixture.groupName,
-          });
-        }
+    const hasTable =
+      isLeagueFormat(tournament.format, tournament.rules) ||
+      tournament.format === 'GROUP_TO_KNOCKOUT';
+
+    if (hasTable) {
+      for (const [pId, grp] of participantGroupMap.entries()) {
+        await db.orm.public.TournamentParticipant.where({ id: pId }).update({
+          groupName: grp,
+        });
       }
 
       for (const p of approvedParticipants) {
+        const assignedGroup = participantGroupMap.get(p.id) ?? p.groupName ?? null;
         await db.orm.public.Standing.create({
           tournamentId,
           participantId: p.id,
-          groupName: p.groupName || null,
+          groupName: assignedGroup,
           played: 0,
           won: 0,
           drawn: 0,
@@ -123,16 +125,14 @@ export async function POST(
       }
     }
 
-    // Update tournament status to IN_PROGRESS
     const updatedTournament = await db.orm.public.Tournament.where({ id: tournamentId }).update({
       status: 'IN_PROGRESS',
     });
 
-    // Create an announcement
     await db.orm.public.Announcement.create({
       tournamentId,
-      title: 'Tournament Fixtures Generated! ⚽',
-      content: `The administrator has approved the roster and generated all official ${tournament.title} fixtures (${createdMatches.length} matches scheduled)!`,
+      title: `${isLeagueFormat(tournament.format, tournament.rules) ? 'League' : 'Tournament'} Fixtures Generated!`,
+      content: `Official fixtures for ${tournament.title} are live (${createdMatches.length} matches scheduled).`,
     });
 
     return NextResponse.json({
