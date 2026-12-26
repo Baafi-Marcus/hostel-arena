@@ -1,6 +1,10 @@
 import { NextResponse } from 'next/server';
 import { db } from '@/prisma/db';
-import { isLeagueFormat, parseCompetitionRules } from '@/lib/tournament-engine';
+import {
+  deriveCapacityBlueprint,
+  isLeagueFormat,
+  parseCompetitionRules,
+} from '@/lib/tournament-engine';
 import { sortStandingRows } from '@/lib/standings-helper';
 import { requireAdminSession } from '@/lib/admin-session';
 
@@ -110,32 +114,57 @@ export async function PATCH(
 
     if (body.title !== undefined) updateData.title = body.title;
     if (body.description !== undefined) updateData.description = body.description;
-    if (body.format !== undefined) updateData.format = body.format;
     if (body.status !== undefined) updateData.status = body.status;
     if (body.teamSelectionRule !== undefined) updateData.teamSelectionRule = body.teamSelectionRule;
-    if (body.maxParticipants !== undefined) updateData.maxParticipants = Number(body.maxParticipants);
-    if (body.minParticipants !== undefined) updateData.minParticipants = Number(body.minParticipants);
     if (body.entryFee !== undefined) updateData.entryFee = body.entryFee;
     if (body.prizePool !== undefined) updateData.prizePool = body.prizePool;
     if (body.bannerUrl !== undefined) updateData.bannerUrl = body.bannerUrl;
 
-    if (body.rules !== undefined || body.competitionType !== undefined) {
-      let rulesObj: Record<string, unknown> = {};
-      const sourceRules = body.rules !== undefined ? body.rules : existing.rules;
-      if (typeof sourceRules === 'object' && sourceRules !== null) {
-        rulesObj = { ...sourceRules };
-      } else if (typeof sourceRules === 'string' && sourceRules.trim()) {
-        try {
-          rulesObj = JSON.parse(sourceRules);
-        } catch {
-          rulesObj = { customNotes: sourceRules };
-        }
+    let rulesObj: Record<string, unknown> = {};
+    const sourceRules = body.rules !== undefined ? body.rules : existing.rules;
+    if (typeof sourceRules === 'object' && sourceRules !== null) {
+      rulesObj = { ...sourceRules };
+    } else if (typeof sourceRules === 'string' && sourceRules.trim()) {
+      try {
+        rulesObj = JSON.parse(sourceRules);
+      } catch {
+        rulesObj = { customNotes: sourceRules };
       }
-      if (body.competitionType) {
-        rulesObj.competitionType = body.competitionType;
-      }
-      updateData.rules = JSON.stringify(rulesObj);
     }
+
+    const effectiveType =
+      body.competitionType === 'LEAGUE' || body.competitionType === 'TOURNAMENT'
+        ? body.competitionType
+        : isLeagueFormat(body.format ?? existing.format, rulesObj)
+        ? 'LEAGUE'
+        : 'TOURNAMENT';
+
+    const blueprint = deriveCapacityBlueprint({
+      competitionType: effectiveType,
+      format: body.format !== undefined ? body.format : existing.format,
+      maxParticipants:
+        body.maxParticipants !== undefined ? Number(body.maxParticipants) : existing.maxParticipants,
+      minParticipants:
+        body.minParticipants !== undefined ? Number(body.minParticipants) : existing.minParticipants,
+      groupCount: rulesObj.groupCount !== undefined ? Number(rulesObj.groupCount) : undefined,
+      advancePerGroup:
+        rulesObj.advancePerGroup !== undefined ? Number(rulesObj.advancePerGroup) : undefined,
+      legs: rulesObj.legs === 2 ? 2 : 1,
+    });
+
+    updateData.format = blueprint.format;
+    updateData.maxParticipants = blueprint.maxParticipants;
+    updateData.minParticipants = blueprint.minParticipants;
+
+    rulesObj.competitionType = effectiveType;
+    if (blueprint.format === 'GROUP_TO_KNOCKOUT') {
+      rulesObj.groupCount = blueprint.groupCount;
+      rulesObj.advancePerGroup = blueprint.advancePerGroup;
+    } else {
+      delete rulesObj.groupCount;
+      delete rulesObj.advancePerGroup;
+    }
+    updateData.rules = JSON.stringify(rulesObj);
 
     const updated = await db.orm.public.Tournament.where({ id: tournamentId }).update(updateData);
 

@@ -1,6 +1,7 @@
 import { NextResponse } from 'next/server';
 import { db } from '@/prisma/db';
 import {
+  deriveCapacityBlueprint,
   generateCompetitionDraw,
   isLeagueFormat,
   parseCompetitionRules,
@@ -39,11 +40,31 @@ export async function POST(
       (p) => p.status !== 'PENDING_APPROVAL' && p.status !== 'REJECTED'
     );
 
-    const minRequired = Math.max(2, tournament.minParticipants || 2);
+    const rulesConfig = parseCompetitionRules(tournament.rules);
+    const blueprint = deriveCapacityBlueprint({
+      competitionType: isLeagueFormat(tournament.format, tournament.rules) ? 'LEAGUE' : 'TOURNAMENT',
+      format: tournament.format,
+      maxParticipants: tournament.maxParticipants,
+      minParticipants: tournament.minParticipants,
+      groupCount: rulesConfig.groupCount,
+      advancePerGroup: rulesConfig.advancePerGroup,
+      legs: rulesConfig.legs,
+    });
+
+    const minRequired = Math.max(blueprint.structuralMinPlayers, blueprint.minParticipants);
     if (activeRoster.length < minRequired) {
       return NextResponse.json(
         {
-          error: `Need at least ${minRequired} players in the roster to generate fixtures (currently ${activeRoster.length}). Add players first!`,
+          error: `Need at least ${minRequired} players in the roster to generate fixtures for this ${blueprint.maxParticipants}-player ${blueprint.format} setup (currently ${activeRoster.length}). Add players first!`,
+        },
+        { status: 400 }
+      );
+    }
+
+    if (activeRoster.length > blueprint.maxParticipants) {
+      return NextResponse.json(
+        {
+          error: `Roster (${activeRoster.length}) exceeds max capacity (${blueprint.maxParticipants}). Increase capacity or remove extra players.`,
         },
         { status: 400 }
       );
@@ -68,7 +89,6 @@ export async function POST(
         ),
     ]);
 
-    const rulesConfig = parseCompetitionRules(tournament.rules);
     const drawOrdered = prepareDrawOrder(activeRoster);
     const participantIds = drawOrdered.map((p) => p.id);
 

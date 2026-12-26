@@ -78,7 +78,10 @@ export function getKnockoutStageName(totalTeamsInRound: number, isPreliminary = 
   return `Knockout Round (${totalTeamsInRound})`;
 }
 
-export function isLeagueFormat(format?: string, rules?: string | TournamentRulesConfig | null): boolean {
+export function isLeagueFormat(
+  format?: string,
+  rules?: string | Partial<TournamentRulesConfig> | Record<string, unknown> | null
+): boolean {
   if (rules) {
     try {
       const parsed = typeof rules === 'string' ? JSON.parse(rules) : rules;
@@ -109,6 +112,159 @@ export function parseCompetitionRules(rules?: string | null): TournamentRulesCon
   } catch {
     return { ...defaults, customNotes: rules };
   }
+}
+
+export interface CapacityBlueprint {
+  maxParticipants: number;
+  competitionType: CompetitionType;
+  format: string;
+  canUseGroups: boolean;
+  allowedGroupCounts: number[];
+  groupCount: number;
+  allowedAdvanceCounts: number[];
+  advancePerGroup: number;
+  structuralMinPlayers: number;
+  minPlayersOptions: number[];
+  minParticipants: number;
+  summaryText: string;
+}
+
+export function clampCapacity(raw: unknown, fallback = 8): number {
+  const n = Math.floor(Number(raw));
+  if (!Number.isFinite(n) || isNaN(n)) return fallback;
+  return Math.max(2, Math.min(64, n));
+}
+
+export function getAllowedGroupCounts(maxParticipants: number): number[] {
+  const cap = clampCapacity(maxParticipants);
+  return [2, 4, 8].filter((g) => g * 2 <= cap);
+}
+
+export function getDefaultGroupCount(maxParticipants: number): number {
+  const allowed = getAllowedGroupCounts(maxParticipants);
+  if (allowed.length === 0) return 2;
+  if (maxParticipants >= 24 && allowed.includes(8)) return 8;
+  if (maxParticipants >= 12 && allowed.includes(4)) return 4;
+  return allowed[0];
+}
+
+export function getAllowedAdvanceCounts(maxParticipants: number, groupCount: number): number[] {
+  const minGroupSize = Math.max(2, Math.floor(maxParticipants / Math.max(1, groupCount)));
+  // At least 1 team eliminated in groups when group size >= 3; if group size == 2, top 1 advances
+  const maxAdvance = minGroupSize <= 2 ? 1 : Math.min(4, minGroupSize - 1);
+  const opts: number[] = [];
+  for (let i = 1; i <= maxAdvance; i++) {
+    if (i * groupCount >= 2) opts.push(i);
+  }
+  return opts.length > 0 ? opts : [1];
+}
+
+export function deriveCapacityBlueprint(input: {
+  competitionType: CompetitionType;
+  format: string;
+  maxParticipants: number;
+  minParticipants?: number;
+  groupCount?: number;
+  advancePerGroup?: number;
+  legs?: 1 | 2;
+}): CapacityBlueprint {
+  const maxParticipants = clampCapacity(input.maxParticipants, input.competitionType === 'LEAGUE' ? 10 : 8);
+  const canUseGroups = maxParticipants >= 4;
+
+  let format = (input.format || '').toUpperCase();
+  if (input.competitionType === 'LEAGUE') {
+    format = input.legs === 2 || format === 'HOME_AWAY' ? 'HOME_AWAY' : 'LEAGUE';
+  } else {
+    if (!['SINGLE_ELIMINATION', 'GROUP_TO_KNOCKOUT', 'DOUBLE_ELIMINATION', 'KNOCKOUT'].includes(format)) {
+      format = 'SINGLE_ELIMINATION';
+    }
+    if (format === 'GROUP_TO_KNOCKOUT' && !canUseGroups) {
+      format = 'SINGLE_ELIMINATION';
+    }
+  }
+
+  const allowedGroupCounts = getAllowedGroupCounts(maxParticipants);
+  const defaultGroups = getDefaultGroupCount(maxParticipants);
+  const groupCount =
+    input.groupCount && allowedGroupCounts.includes(input.groupCount)
+      ? input.groupCount
+      : defaultGroups;
+
+  const allowedAdvanceCounts = getAllowedAdvanceCounts(maxParticipants, groupCount);
+  const defaultAdvance = allowedAdvanceCounts.includes(2) ? 2 : allowedAdvanceCounts[0];
+  const advancePerGroup =
+    input.advancePerGroup && allowedAdvanceCounts.includes(input.advancePerGroup)
+      ? input.advancePerGroup
+      : defaultAdvance;
+
+  const structuralMinPlayers =
+    format === 'GROUP_TO_KNOCKOUT'
+      ? Math.min(maxParticipants, Math.max(4, groupCount * 2))
+      : 2;
+
+  const candidateMins = new Set<number>([
+    structuralMinPlayers,
+    Math.max(structuralMinPlayers, Math.ceil(maxParticipants * 0.5)),
+    Math.max(structuralMinPlayers, Math.ceil(maxParticipants * 0.75)),
+    maxParticipants,
+    4,
+    6,
+    8,
+    12,
+    16,
+    24,
+    32,
+  ]);
+  const minPlayersOptions = Array.from(candidateMins)
+    .filter((n) => n >= structuralMinPlayers && n <= maxParticipants)
+    .sort((a, b) => a - b);
+
+  const rawMin = Number(input.minParticipants);
+  const minParticipants =
+    Number.isFinite(rawMin) && rawMin >= structuralMinPlayers && rawMin <= maxParticipants
+      ? Math.floor(rawMin)
+      : Math.min(maxParticipants, Math.max(structuralMinPlayers, Math.ceil(maxParticipants * 0.5)));
+
+  // Build clear structural preview text
+  const legs = format === 'HOME_AWAY' ? 2 : input.legs === 2 ? 2 : 1;
+  let summaryText = '';
+  if (input.competitionType === 'LEAGUE') {
+    const roundTeams = maxParticipants % 2 === 0 ? maxParticipants : maxParticipants + 1;
+    const matchdays = (roundTeams - 1) * legs;
+    const totalMatches = ((maxParticipants * (maxParticipants - 1)) / 2) * legs;
+    summaryText = `${maxParticipants} players · ${matchdays} Matchdays · ${totalMatches} total matches (${legs === 2 ? 'Home & Away' : 'Single Round-Robin'})`;
+  } else if (format === 'GROUP_TO_KNOCKOUT') {
+    const baseSize = Math.floor(maxParticipants / groupCount);
+    const remainder = maxParticipants % groupCount;
+    const sizeLabel = remainder === 0 ? `${baseSize}` : `${baseSize}–${baseSize + 1}`;
+    const qualifiers = groupCount * advancePerGroup;
+    const koStart = getKnockoutStageName(qualifiers);
+    summaryText = `${groupCount} groups of ${sizeLabel} players → ${qualifiers} advance to ${koStart}`;
+  } else {
+    const lowerPow2 = Math.pow(2, Math.floor(Math.log2(maxParticipants)));
+    if (lowerPow2 === maxParticipants) {
+      summaryText = `${maxParticipants}-player bracket starting at ${getKnockoutStageName(maxParticipants)}`;
+    } else {
+      const prelimTies = maxParticipants - lowerPow2;
+      const byes = maxParticipants - prelimTies * 2;
+      summaryText = `${prelimTies} Play-In tie${prelimTies > 1 ? 's' : ''} + ${byes} Round-1 Bye${byes > 1 ? 's' : ''} → ${getKnockoutStageName(lowerPow2)}`;
+    }
+  }
+
+  return {
+    maxParticipants,
+    competitionType: input.competitionType,
+    format,
+    canUseGroups,
+    allowedGroupCounts,
+    groupCount,
+    allowedAdvanceCounts,
+    advancePerGroup,
+    structuralMinPlayers,
+    minPlayersOptions,
+    minParticipants,
+    summaryText,
+  };
 }
 
 /**

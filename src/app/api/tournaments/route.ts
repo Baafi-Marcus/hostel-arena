@@ -1,6 +1,6 @@
 import { NextResponse } from 'next/server';
 import { db } from '@/prisma/db';
-import { isLeagueFormat } from '@/lib/tournament-engine';
+import { deriveCapacityBlueprint, isLeagueFormat } from '@/lib/tournament-engine';
 import { requireAdminSession } from '@/lib/admin-session';
 
 export async function GET() {
@@ -52,9 +52,7 @@ export async function POST(request: Request) {
 
     const slug = body.slug || title.toLowerCase().replace(/[^a-z0-9]+/g, '-') + '-' + Date.now();
     const competitionType = body.competitionType === 'LEAGUE' ? 'LEAGUE' : 'TOURNAMENT';
-    const format = body.format || (competitionType === 'LEAGUE' ? 'LEAGUE' : 'GROUP_TO_KNOCKOUT');
-    const maxParticipants = Number(body.maxParticipants) || 16;
-    const minParticipants = Number(body.minParticipants) || 2;
+    const rawFormat = body.format || (competitionType === 'LEAGUE' ? 'LEAGUE' : 'GROUP_TO_KNOCKOUT');
     const entryFee = body.entryFee?.trim() || 'Free';
     const prizePool = body.prizePool?.trim() || 'Trophy';
     const teamSelectionRule = body.teamSelectionRule || 'EXCLUSIVE';
@@ -88,17 +86,36 @@ export async function POST(request: Request) {
         rulesObj = { customNotes: body.rules };
       }
     }
+
+    const blueprint = deriveCapacityBlueprint({
+      competitionType,
+      format: rawFormat,
+      maxParticipants: Number(body.maxParticipants) || (competitionType === 'LEAGUE' ? 10 : 8),
+      minParticipants: body.minParticipants !== undefined ? Number(body.minParticipants) : undefined,
+      groupCount: rulesObj.groupCount !== undefined ? Number(rulesObj.groupCount) : undefined,
+      advancePerGroup:
+        rulesObj.advancePerGroup !== undefined ? Number(rulesObj.advancePerGroup) : undefined,
+      legs: rulesObj.legs === 2 ? 2 : 1,
+    });
+
     rulesObj.competitionType = competitionType;
+    if (blueprint.format === 'GROUP_TO_KNOCKOUT') {
+      rulesObj.groupCount = blueprint.groupCount;
+      rulesObj.advancePerGroup = blueprint.advancePerGroup;
+    } else {
+      delete rulesObj.groupCount;
+      delete rulesObj.advancePerGroup;
+    }
 
     const tournament = await db.orm.public.Tournament.create({
       title,
       slug,
       description,
-      format,
+      format: blueprint.format,
       status: initialStatus,
       teamSelectionRule,
-      maxParticipants,
-      minParticipants,
+      maxParticipants: blueprint.maxParticipants,
+      minParticipants: blueprint.minParticipants,
       entryFee,
       prizePool,
       rules: JSON.stringify(rulesObj),

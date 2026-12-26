@@ -31,7 +31,22 @@ export async function PATCH(
     if (body.groupName !== undefined) updateData.groupName = body.groupName;
 
     const [updated, tournament] = await Promise.all([
-      db.orm.public.TournamentParticipant.where({ id: pId }).update(updateData),
+      (async () => {
+        if (body.status === 'APPROVED' && participant.status !== 'APPROVED' && participant.status !== 'CONFIRMED') {
+          const [tourney, roster] = await Promise.all([
+            db.orm.public.Tournament.where({ id: participant.tournamentId }).first(),
+            db.orm.public.TournamentParticipant.where({ tournamentId: participant.tournamentId }).all(),
+          ]);
+          const activeCount = roster.filter(
+            (p) => p.status !== 'PENDING_APPROVAL' && p.status !== 'REJECTED'
+          ).length;
+          const maxCap = Math.max(2, tourney?.maxParticipants || 16);
+          if (activeCount >= maxCap) {
+            throw new Error(`Capacity full (${activeCount}/${maxCap}). Increase capacity before approving more players.`);
+          }
+        }
+        return db.orm.public.TournamentParticipant.where({ id: pId }).update(updateData);
+      })(),
       db.orm.public.Tournament.where({ id: participant.tournamentId }).first(),
     ]);
 

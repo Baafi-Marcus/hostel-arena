@@ -1,8 +1,13 @@
 'use client';
 
-import React, { useState } from 'react';
-import { X, Trophy, Shield, Award, AlertCircle, Layers } from 'lucide-react';
+import React, { useState, useMemo } from 'react';
+import { X, Trophy, Shield, Award, AlertCircle, Layers, Users } from 'lucide-react';
 import { CompetitionType, Tournament } from '@/types';
+import {
+  clampCapacity,
+  deriveCapacityBlueprint,
+  getDefaultGroupCount,
+} from '@/lib/tournament-engine';
 
 interface TournamentCreateModalProps {
   isOpen: boolean;
@@ -20,6 +25,8 @@ const AVAILABLE_TROPHIES = [
   { label: 'Asian Cup', url: '/AFC-Asian-Cup-Trophy-61.png' },
 ];
 
+const CAPACITY_PRESETS = [4, 6, 8, 12, 16, 24, 32];
+
 export function TournamentCreateModal({
   isOpen,
   onClose,
@@ -31,11 +38,11 @@ export function TournamentCreateModal({
   const [title, setTitle] = useState('');
   const [description, setDescription] = useState('');
   const [selectedTrophy, setSelectedTrophy] = useState(AVAILABLE_TROPHIES[0].url);
+  const [maxParticipants, setMaxParticipants] = useState(initialType === 'LEAGUE' ? 10 : 8);
   const [format, setFormat] = useState(
     initialType === 'LEAGUE' ? 'LEAGUE' : 'SINGLE_ELIMINATION'
   );
-  const [maxParticipants, setMaxParticipants] = useState(initialType === 'LEAGUE' ? 10 : 8);
-  const [minParticipants, setMinParticipants] = useState(2);
+  const [minParticipants, setMinParticipants] = useState(initialType === 'LEAGUE' ? 6 : 4);
   const [teamSelectionRule, setTeamSelectionRule] = useState('EXCLUSIVE');
   const [entryFee, setEntryFee] = useState('Free');
   const [prizePool, setPrizePool] = useState('Champion Trophy');
@@ -60,18 +67,83 @@ export function TournamentCreateModal({
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
 
+  const blueprint = useMemo(
+    () =>
+      deriveCapacityBlueprint({
+        competitionType,
+        format,
+        maxParticipants,
+        minParticipants,
+        groupCount,
+        advancePerGroup,
+        legs,
+      }),
+    [competitionType, format, maxParticipants, minParticipants, groupCount, advancePerGroup, legs]
+  );
+
   if (!isOpen) return null;
+
+  const syncAfterCapacityChange = (
+    nextCapacityRaw: number,
+    nextType = competitionType,
+    nextFormat = format,
+    nextGroups = groupCount
+  ) => {
+    const cap = clampCapacity(nextCapacityRaw, nextType === 'LEAGUE' ? 10 : 8);
+    setMaxParticipants(cap);
+
+    const suggestedGroups = getDefaultGroupCount(cap);
+    const derived = deriveCapacityBlueprint({
+      competitionType: nextType,
+      format: nextFormat,
+      maxParticipants: cap,
+      groupCount: nextGroups === groupCount ? suggestedGroups : nextGroups,
+      advancePerGroup,
+      legs,
+    });
+
+    setFormat(derived.format);
+    setGroupCount(derived.groupCount);
+    setAdvancePerGroup(derived.advancePerGroup);
+    setMinParticipants(derived.minParticipants);
+  };
 
   const handleTypeSwitch = (nextType: CompetitionType) => {
     setCompetitionType(nextType);
-    if (nextType === 'LEAGUE') {
-      setFormat('LEAGUE');
-      setMaxParticipants(10);
-      setLegs(1);
-    } else {
-      setFormat('SINGLE_ELIMINATION');
-      setMaxParticipants(8);
-    }
+    const defaultCap = nextType === 'LEAGUE' ? 10 : 8;
+    const defaultFmt = nextType === 'LEAGUE' ? 'LEAGUE' : 'SINGLE_ELIMINATION';
+    setLegs(1);
+    syncAfterCapacityChange(defaultCap, nextType, defaultFmt, getDefaultGroupCount(defaultCap));
+  };
+
+  const handleFormatChange = (nextFmt: string) => {
+    const derived = deriveCapacityBlueprint({
+      competitionType,
+      format: nextFmt,
+      maxParticipants: blueprint.maxParticipants,
+      groupCount: getDefaultGroupCount(blueprint.maxParticipants),
+      advancePerGroup,
+      legs,
+    });
+    setFormat(derived.format);
+    setGroupCount(derived.groupCount);
+    setAdvancePerGroup(derived.advancePerGroup);
+    setMinParticipants(derived.minParticipants);
+  };
+
+  const handleGroupCountChange = (nextGroups: number) => {
+    const derived = deriveCapacityBlueprint({
+      competitionType,
+      format: blueprint.format,
+      maxParticipants: blueprint.maxParticipants,
+      groupCount: nextGroups,
+      advancePerGroup,
+      minParticipants,
+      legs,
+    });
+    setGroupCount(derived.groupCount);
+    setAdvancePerGroup(derived.advancePerGroup);
+    setMinParticipants(derived.minParticipants);
   };
 
   const handleSubmit = async (e: React.FormEvent) => {
@@ -84,24 +156,17 @@ export function TournamentCreateModal({
     setIsSubmitting(true);
     setErrorMessage(null);
 
-    const effectiveFormat =
-      competitionType === 'LEAGUE'
-        ? legs === 2
-          ? 'HOME_AWAY'
-          : 'LEAGUE'
-        : format;
-
     const rulesObject = {
       competitionType,
       legs,
-      groupCount: effectiveFormat === 'GROUP_TO_KNOCKOUT' ? groupCount : undefined,
-      advancePerGroup: effectiveFormat === 'GROUP_TO_KNOCKOUT' ? advancePerGroup : undefined,
+      groupCount: blueprint.format === 'GROUP_TO_KNOCKOUT' ? blueprint.groupCount : undefined,
+      advancePerGroup: blueprint.format === 'GROUP_TO_KNOCKOUT' ? blueprint.advancePerGroup : undefined,
       halfDurationMinutes: halfDuration,
       extraTime: competitionType === 'LEAGUE' ? 'NONE' : extraTime,
       penaltiesEnabled: competitionType === 'LEAGUE' ? false : penaltiesEnabled,
-      pointsWin: competitionType === 'LEAGUE' || effectiveFormat === 'GROUP_TO_KNOCKOUT' ? pointsWin : undefined,
-      pointsDraw: competitionType === 'LEAGUE' || effectiveFormat === 'GROUP_TO_KNOCKOUT' ? pointsDraw : undefined,
-      pointsLoss: competitionType === 'LEAGUE' || effectiveFormat === 'GROUP_TO_KNOCKOUT' ? pointsLoss : undefined,
+      pointsWin: competitionType === 'LEAGUE' || blueprint.format === 'GROUP_TO_KNOCKOUT' ? pointsWin : undefined,
+      pointsDraw: competitionType === 'LEAGUE' || blueprint.format === 'GROUP_TO_KNOCKOUT' ? pointsDraw : undefined,
+      pointsLoss: competitionType === 'LEAGUE' || blueprint.format === 'GROUP_TO_KNOCKOUT' ? pointsLoss : undefined,
       tiebreaker,
       seasonLabel: competitionType === 'LEAGUE' ? seasonLabel : undefined,
       difficulty,
@@ -117,10 +182,10 @@ export function TournamentCreateModal({
           description,
           competitionType,
           bannerUrl: selectedTrophy,
-          format: effectiveFormat,
+          format: blueprint.format,
           status: initialStatus,
-          maxParticipants,
-          minParticipants,
+          maxParticipants: blueprint.maxParticipants,
+          minParticipants: blueprint.minParticipants,
           teamSelectionRule,
           entryFee,
           prizePool,
@@ -159,7 +224,7 @@ export function TournamentCreateModal({
                 {competitionType === 'LEAGUE' ? 'Create League Studio' : 'Create Tournament Studio'}
               </h2>
               <p className="text-xs text-muted-foreground">
-                Create a tournament or league first, then add players directly — no player accounts needed.
+                Set your player capacity first — format, groups, and minimum fixture threshold adapt automatically.
               </p>
             </div>
           </div>
@@ -210,7 +275,7 @@ export function TournamentCreateModal({
                 : 'border-transparent text-muted-foreground hover:text-foreground'
             }`}
           >
-            1. Competition Setup
+            1. Capacity &amp; Setup
           </button>
           <button
             type="button"
@@ -244,7 +309,7 @@ export function TournamentCreateModal({
         )}
 
         <form onSubmit={handleSubmit} className="p-5 space-y-5">
-          {/* TAB 1: BASICS */}
+          {/* TAB 1: CAPACITY & BASICS */}
           {activeTab === 'basics' && (
             <div className="space-y-4">
               <div className="space-y-1.5">
@@ -265,19 +330,53 @@ export function TournamentCreateModal({
                 />
               </div>
 
-              <div className="space-y-1.5">
-                <label className="text-xs font-bold uppercase tracking-wider text-muted-foreground">
-                  Description
-                </label>
-                <textarea
-                  rows={2}
-                  placeholder="Football gaming competition overview, matchday schedule, or rules summary..."
-                  value={description}
-                  onChange={(e) => setDescription(e.target.value)}
-                  className="w-full text-xs rounded-lg bg-secondary border border-border p-3 text-foreground focus:border-primary focus:outline-none"
-                />
+              {/* PRIMARY DRIVER: MAX PLAYER CAPACITY */}
+              <div className="p-4 rounded-xl border border-primary/30 bg-primary/5 space-y-3">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <label className="text-xs font-bold uppercase tracking-wider text-primary flex items-center gap-1.5">
+                      <Users className="w-3.5 h-3.5" /> Max Player Capacity (2–64)
+                    </label>
+                    <p className="text-[11px] text-muted-foreground">
+                      Drives format availability, group count, and minimum players needed to launch.
+                    </p>
+                  </div>
+                  <input
+                    type="number"
+                    min={2}
+                    max={64}
+                    value={maxParticipants}
+                    onChange={(e) => syncAfterCapacityChange(Number(e.target.value) || 2)}
+                    className="w-20 text-center font-display text-xl rounded-lg bg-card border border-primary/40 px-2 py-1.5 text-primary focus:border-primary focus:outline-none"
+                  />
+                </div>
+
+                <div className="flex flex-wrap gap-1.5">
+                  {CAPACITY_PRESETS.map((cap) => (
+                    <button
+                      key={cap}
+                      type="button"
+                      onClick={() => syncAfterCapacityChange(cap)}
+                      className={`px-2.5 py-1 rounded-md text-xs font-bold border transition ${
+                        blueprint.maxParticipants === cap
+                          ? 'bg-primary text-primary-foreground border-primary shadow'
+                          : 'bg-card border-border text-muted-foreground hover:text-foreground'
+                      }`}
+                    >
+                      {cap} Players
+                    </button>
+                  ))}
+                </div>
+
+                <div className="pt-2 border-t border-primary/20 text-xs text-foreground flex items-center gap-2">
+                  <span className="px-2 py-0.5 rounded bg-primary/20 text-primary font-bold uppercase text-[10px]">
+                    Blueprint
+                  </span>
+                  <span className="font-medium">{blueprint.summaryText}</span>
+                </div>
               </div>
 
+              {/* FORMAT & MIN PLAYERS DERIVED FROM CAPACITY */}
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                 {competitionType === 'TOURNAMENT' ? (
                   <div className="space-y-1.5">
@@ -285,12 +384,14 @@ export function TournamentCreateModal({
                       Tournament Format
                     </label>
                     <select
-                      value={format}
-                      onChange={(e) => setFormat(e.target.value)}
+                      value={blueprint.format}
+                      onChange={(e) => handleFormatChange(e.target.value)}
                       className="w-full text-xs rounded-lg bg-secondary border border-border px-3 py-2.5 text-foreground focus:border-primary focus:outline-none font-medium"
                     >
                       <option value="SINGLE_ELIMINATION">Single Elimination (Knockout Cup)</option>
-                      <option value="GROUP_TO_KNOCKOUT">Group Stage + Knockout Bracket</option>
+                      <option value="GROUP_TO_KNOCKOUT" disabled={!blueprint.canUseGroups}>
+                        Group Stage + Knockout {!blueprint.canUseGroups ? '(Requires capacity ≥ 4)' : ''}
+                      </option>
                       <option value="DOUBLE_ELIMINATION">Double Elimination</option>
                     </select>
                   </div>
@@ -316,6 +417,68 @@ export function TournamentCreateModal({
 
                 <div className="space-y-1.5">
                   <label className="text-xs font-bold uppercase tracking-wider text-muted-foreground">
+                    Min Players to Generate Fixtures
+                  </label>
+                  <select
+                    value={blueprint.minParticipants}
+                    onChange={(e) => setMinParticipants(Number(e.target.value))}
+                    className="w-full text-xs rounded-lg bg-secondary border border-border px-3 py-2.5 text-foreground focus:border-primary focus:outline-none font-medium"
+                  >
+                    {blueprint.minPlayersOptions.map((n) => (
+                      <option key={n} value={n}>
+                        {n} Players
+                        {n === blueprint.maxParticipants ? ' (Full Capacity)' : ''}
+                        {n === blueprint.structuralMinPlayers && n !== blueprint.maxParticipants
+                          ? ' (Format Minimum)'
+                          : ''}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              </div>
+
+              {/* GROUP COUNT & QUALIFIERS (VISIBLE IMMEDIATELY WHEN GROUP_TO_KNOCKOUT) */}
+              {competitionType === 'TOURNAMENT' && blueprint.format === 'GROUP_TO_KNOCKOUT' && (
+                <div className="grid grid-cols-2 gap-4 p-3 rounded-lg bg-secondary/50 border border-border">
+                  <div className="space-y-1.5">
+                    <label className="text-xs font-bold uppercase tracking-wider text-muted-foreground">
+                      Number of Groups (Capacity: {blueprint.maxParticipants})
+                    </label>
+                    <select
+                      value={blueprint.groupCount}
+                      onChange={(e) => handleGroupCountChange(Number(e.target.value))}
+                      className="w-full text-xs rounded bg-card border border-border px-3 py-2 text-foreground focus:border-primary focus:outline-none"
+                    >
+                      {blueprint.allowedGroupCounts.map((g) => (
+                        <option key={g} value={g}>
+                          {g} Groups (~{Math.floor(blueprint.maxParticipants / g)} players/group)
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+
+                  <div className="space-y-1.5">
+                    <label className="text-xs font-bold uppercase tracking-wider text-muted-foreground">
+                      Advancing per Group
+                    </label>
+                    <select
+                      value={blueprint.advancePerGroup}
+                      onChange={(e) => setAdvancePerGroup(Number(e.target.value))}
+                      className="w-full text-xs rounded bg-card border border-border px-3 py-2 text-foreground focus:border-primary focus:outline-none"
+                    >
+                      {blueprint.allowedAdvanceCounts.map((a) => (
+                        <option key={a} value={a}>
+                          Top {a} {a === 1 ? 'Advances' : 'Advance'} ({a * blueprint.groupCount} total)
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                </div>
+              )}
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                <div className="space-y-1.5">
+                  <label className="text-xs font-bold uppercase tracking-wider text-muted-foreground">
                     Club Selection Rule
                   </label>
                   <select
@@ -327,38 +490,18 @@ export function TournamentCreateModal({
                     <option value="OPEN">Open (Multiple players can pick same club)</option>
                   </select>
                 </div>
-              </div>
 
-              <div className="grid grid-cols-2 gap-4">
                 <div className="space-y-1.5">
                   <label className="text-xs font-bold uppercase tracking-wider text-muted-foreground">
-                    Max Player Capacity
+                    Description (optional)
                   </label>
                   <input
-                    type="number"
-                    min="2"
-                    max="64"
-                    value={maxParticipants}
-                    onChange={(e) => setMaxParticipants(Number(e.target.value) || 8)}
-                    className="w-full text-xs rounded-lg bg-secondary border border-border px-3 py-2.5 text-foreground focus:border-primary focus:outline-none font-medium"
+                    type="text"
+                    placeholder="Competition overview or matchday notes..."
+                    value={description}
+                    onChange={(e) => setDescription(e.target.value)}
+                    className="w-full text-xs rounded-lg bg-secondary border border-border px-3 py-2.5 text-foreground focus:border-primary focus:outline-none"
                   />
-                </div>
-
-                <div className="space-y-1.5">
-                  <label className="text-xs font-bold uppercase tracking-wider text-muted-foreground">
-                    Min Players to Generate Fixtures
-                  </label>
-                  <select
-                    value={minParticipants}
-                    onChange={(e) => setMinParticipants(Number(e.target.value))}
-                    className="w-full text-xs rounded-lg bg-secondary border border-border px-3 py-2.5 text-foreground focus:border-primary focus:outline-none font-medium"
-                  >
-                    <option value={2}>2 Players</option>
-                    <option value={4}>4 Players</option>
-                    <option value={6}>6 Players</option>
-                    <option value={8}>8 Players</option>
-                    <option value={16}>16 Players</option>
-                  </select>
                 </div>
               </div>
 
@@ -394,9 +537,10 @@ export function TournamentCreateModal({
               <div className="p-3 rounded-lg bg-primary/10 border border-primary/20 text-xs text-primary flex items-start gap-2">
                 <Shield className="w-4 h-4 shrink-0 mt-0.5" />
                 <span>
+                  {blueprint.summaryText}.{' '}
                   {competitionType === 'LEAGUE'
-                    ? 'League standings, matchdays, goal difference, and points are calculated automatically as results are recorded.'
-                    : 'Fixtures, group tables, and knockout brackets adapt automatically to your chosen competition rules.'}
+                    ? 'League standings, matchdays, and tiebreakers update automatically.'
+                    : 'Knockout progression adapts automatically as scores are recorded.'}
                 </span>
               </div>
 
@@ -407,7 +551,13 @@ export function TournamentCreateModal({
                   </label>
                   <select
                     value={legs}
-                    onChange={(e) => setLegs(Number(e.target.value) as 1 | 2)}
+                    onChange={(e) => {
+                      const val = Number(e.target.value) as 1 | 2;
+                      setLegs(val);
+                      if (competitionType === 'LEAGUE') {
+                        setFormat(val === 2 ? 'HOME_AWAY' : 'LEAGUE');
+                      }
+                    }}
                     className="w-full text-xs rounded-lg bg-secondary border border-border px-3 py-2.5 text-foreground focus:border-primary focus:outline-none"
                   >
                     <option value={1}>Single Leg (1 Match)</option>
@@ -433,7 +583,7 @@ export function TournamentCreateModal({
                 </div>
               </div>
 
-              {(competitionType === 'LEAGUE' || format === 'GROUP_TO_KNOCKOUT') && (
+              {(competitionType === 'LEAGUE' || blueprint.format === 'GROUP_TO_KNOCKOUT') && (
                 <div className="grid grid-cols-3 gap-3 p-3 rounded-lg bg-secondary/50 border border-border">
                   <div className="space-y-1">
                     <label className="text-[11px] font-bold uppercase text-muted-foreground">Win Pts</label>
@@ -478,38 +628,6 @@ export function TournamentCreateModal({
                         <option value="H2H_THEN_GD">Head-to-Head → GD</option>
                       </select>
                     )}
-                  </div>
-                </div>
-              )}
-
-              {competitionType === 'TOURNAMENT' && format === 'GROUP_TO_KNOCKOUT' && (
-                <div className="grid grid-cols-2 gap-4 p-3 rounded-lg bg-secondary/50 border border-border">
-                  <div className="space-y-1.5">
-                    <label className="text-xs font-bold uppercase tracking-wider text-muted-foreground">
-                      Number of Groups
-                    </label>
-                    <select
-                      value={groupCount}
-                      onChange={(e) => setGroupCount(Number(e.target.value))}
-                      className="w-full text-xs rounded bg-card border border-border px-3 py-2 text-foreground focus:border-primary focus:outline-none"
-                    >
-                      <option value={2}>2 Groups (A &amp; B)</option>
-                      <option value={4}>4 Groups (A, B, C, D)</option>
-                    </select>
-                  </div>
-
-                  <div className="space-y-1.5">
-                    <label className="text-xs font-bold uppercase tracking-wider text-muted-foreground">
-                      Advancing per Group
-                    </label>
-                    <select
-                      value={advancePerGroup}
-                      onChange={(e) => setAdvancePerGroup(Number(e.target.value))}
-                      className="w-full text-xs rounded bg-card border border-border px-3 py-2 text-foreground focus:border-primary focus:outline-none"
-                    >
-                      <option value={1}>Top 1 Advances</option>
-                      <option value={2}>Top 2 Advance</option>
-                    </select>
                   </div>
                 </div>
               )}
@@ -625,10 +743,13 @@ export function TournamentCreateModal({
 
               <div className="p-4 rounded-lg bg-secondary/40 border border-border space-y-2">
                 <div className="text-xs font-bold uppercase tracking-wider text-primary flex items-center gap-1.5">
-                  <Award className="w-4 h-4" /> Next Step After Creation
+                  <Award className="w-4 h-4" /> Capacity Blueprint Summary
                 </div>
+                <p className="text-xs text-foreground font-semibold">{blueprint.summaryText}</p>
                 <p className="text-xs text-muted-foreground">
-                  Right after saving, you&apos;ll go straight to the <strong>Player Roster Manager</strong> where you can add players by name (no account required) and generate fixtures!
+                  Capacity: <strong>{blueprint.maxParticipants}</strong> players · Min to launch fixtures:{' '}
+                  <strong>{blueprint.minParticipants}</strong> players. After saving, you&apos;ll go straight to the{' '}
+                  <strong>Roster &amp; Draw</strong> desk to add players.
                 </p>
               </div>
             </div>

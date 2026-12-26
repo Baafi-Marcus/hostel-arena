@@ -1,8 +1,14 @@
 'use client';
 
-import React, { useState } from 'react';
-import { X, Trophy, Save, Trash2, AlertCircle, Layers } from 'lucide-react';
-import { isLeagueFormat } from '@/lib/tournament-engine';
+import React, { useState, useMemo } from 'react';
+import { X, Trophy, Save, Trash2, AlertCircle, Layers, Users } from 'lucide-react';
+import {
+  clampCapacity,
+  deriveCapacityBlueprint,
+  getDefaultGroupCount,
+  isLeagueFormat,
+  parseCompetitionRules,
+} from '@/lib/tournament-engine';
 import { Tournament } from '@/types';
 
 interface TournamentEditModalProps {
@@ -20,6 +26,7 @@ export function TournamentEditModal({
   onUpdated,
   onDeleted,
 }: TournamentEditModalProps) {
+  const initialRules = parseCompetitionRules(tournament?.rules);
   const [title, setTitle] = useState(tournament?.title || '');
   const [description, setDescription] = useState(tournament?.description || '');
   const [competitionType, setCompetitionType] = useState<'TOURNAMENT' | 'LEAGUE'>(
@@ -31,11 +38,51 @@ export function TournamentEditModal({
   const [entryFee, setEntryFee] = useState(tournament?.entryFee || 'Free');
   const [prizePool, setPrizePool] = useState(tournament?.prizePool || 'Champion Trophy');
   const [maxParticipants, setMaxParticipants] = useState(tournament?.maxParticipants || 8);
+  const [minParticipants, setMinParticipants] = useState(tournament?.minParticipants || 2);
+  const [groupCount, setGroupCount] = useState(initialRules.groupCount || 2);
+  const [advancePerGroup, setAdvancePerGroup] = useState(initialRules.advancePerGroup || 2);
   const [isSaving, setIsSaving] = useState(false);
   const [isDeleting, setIsDeleting] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
 
+  const blueprint = useMemo(
+    () =>
+      deriveCapacityBlueprint({
+        competitionType,
+        format,
+        maxParticipants,
+        minParticipants,
+        groupCount,
+        advancePerGroup,
+        legs: initialRules.legs,
+      }),
+    [competitionType, format, maxParticipants, minParticipants, groupCount, advancePerGroup, initialRules.legs]
+  );
+
   if (!isOpen || !tournament) return null;
+
+  const syncAfterCapacity = (
+    nextCapRaw: number,
+    nextType = competitionType,
+    nextFmt = format,
+    nextGroups = groupCount
+  ) => {
+    const cap = clampCapacity(nextCapRaw, 8);
+    setMaxParticipants(cap);
+    const derived = deriveCapacityBlueprint({
+      competitionType: nextType,
+      format: nextFmt,
+      maxParticipants: cap,
+      groupCount: nextGroups === groupCount ? getDefaultGroupCount(cap) : nextGroups,
+      advancePerGroup,
+      minParticipants,
+      legs: initialRules.legs,
+    });
+    setFormat(derived.format);
+    setGroupCount(derived.groupCount);
+    setAdvancePerGroup(derived.advancePerGroup);
+    setMinParticipants(derived.minParticipants);
+  };
 
   const handleSave = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -43,6 +90,13 @@ export function TournamentEditModal({
     setErrorMessage(null);
 
     try {
+      const updatedRules = {
+        ...initialRules,
+        competitionType,
+        groupCount: blueprint.format === 'GROUP_TO_KNOCKOUT' ? blueprint.groupCount : undefined,
+        advancePerGroup: blueprint.format === 'GROUP_TO_KNOCKOUT' ? blueprint.advancePerGroup : undefined,
+      };
+
       const res = await fetch(`/api/tournaments/${tournament.id}`, {
         method: 'PATCH',
         headers: { 'Content-Type': 'application/json' },
@@ -50,12 +104,14 @@ export function TournamentEditModal({
           title,
           description,
           competitionType,
-          format,
+          format: blueprint.format,
           status,
           teamSelectionRule,
           entryFee,
           prizePool,
-          maxParticipants,
+          maxParticipants: blueprint.maxParticipants,
+          minParticipants: blueprint.minParticipants,
+          rules: updatedRules,
         }),
       });
 
@@ -114,7 +170,7 @@ export function TournamentEditModal({
                 Edit {competitionType === 'LEAGUE' ? 'League' : 'Tournament'} Settings
               </h2>
               <p className="text-xs text-muted-foreground">
-                Modify type, format, lifecycle status, or prizes.
+                Capacity controls available formats, groups, and minimum fixture threshold.
               </p>
             </div>
           </div>
@@ -147,6 +203,42 @@ export function TournamentEditModal({
             />
           </div>
 
+          <div className="p-3 rounded-lg border border-primary/30 bg-primary/5 space-y-2">
+            <div className="grid grid-cols-2 gap-3">
+              <div className="space-y-1">
+                <label className="text-[11px] font-bold uppercase tracking-wider text-primary flex items-center gap-1">
+                  <Users className="w-3.5 h-3.5" /> Max Capacity (2–64)
+                </label>
+                <input
+                  type="number"
+                  min={2}
+                  max={64}
+                  value={maxParticipants}
+                  onChange={(e) => syncAfterCapacity(Number(e.target.value) || 2)}
+                  className="w-full text-xs rounded-lg bg-card border border-primary/40 px-3 py-2 font-bold text-foreground focus:border-primary focus:outline-none"
+                />
+              </div>
+
+              <div className="space-y-1">
+                <label className="text-[11px] font-bold uppercase tracking-wider text-muted-foreground">
+                  Min Players to Launch
+                </label>
+                <select
+                  value={blueprint.minParticipants}
+                  onChange={(e) => setMinParticipants(Number(e.target.value))}
+                  className="w-full text-xs rounded-lg bg-card border border-border px-3 py-2 text-foreground focus:border-primary focus:outline-none"
+                >
+                  {blueprint.minPlayersOptions.map((n) => (
+                    <option key={n} value={n}>
+                      {n} Players {n === blueprint.maxParticipants ? '(Full)' : ''}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            </div>
+            <div className="text-[11px] text-primary font-medium">{blueprint.summaryText}</div>
+          </div>
+
           <div className="grid grid-cols-2 gap-4">
             <div className="space-y-1.5">
               <label className="text-xs font-bold uppercase tracking-wider text-muted-foreground">
@@ -157,11 +249,13 @@ export function TournamentEditModal({
                 onChange={(e) => {
                   const val = e.target.value as 'TOURNAMENT' | 'LEAGUE';
                   setCompetitionType(val);
-                  if (val === 'LEAGUE' && format !== 'LEAGUE' && format !== 'HOME_AWAY') {
-                    setFormat('LEAGUE');
-                  } else if (val === 'TOURNAMENT' && (format === 'LEAGUE' || format === 'HOME_AWAY')) {
-                    setFormat('SINGLE_ELIMINATION');
-                  }
+                  const nextFmt =
+                    val === 'LEAGUE'
+                      ? 'LEAGUE'
+                      : format === 'LEAGUE' || format === 'HOME_AWAY'
+                      ? 'SINGLE_ELIMINATION'
+                      : format;
+                  syncAfterCapacity(maxParticipants, val, nextFmt);
                 }}
                 className="w-full text-xs rounded-lg bg-secondary border border-border px-3 py-2 text-foreground focus:border-primary focus:outline-none font-semibold"
               >
@@ -175,8 +269,8 @@ export function TournamentEditModal({
                 Format
               </label>
               <select
-                value={format}
-                onChange={(e) => setFormat(e.target.value)}
+                value={blueprint.format}
+                onChange={(e) => syncAfterCapacity(maxParticipants, competitionType, e.target.value)}
                 className="w-full text-xs rounded-lg bg-secondary border border-border px-3 py-2 text-foreground focus:border-primary focus:outline-none font-semibold"
               >
                 {competitionType === 'LEAGUE' ? (
@@ -187,13 +281,52 @@ export function TournamentEditModal({
                 ) : (
                   <>
                     <option value="SINGLE_ELIMINATION">Single Elimination (Knockout)</option>
-                    <option value="GROUP_TO_KNOCKOUT">Groups + Knockout</option>
+                    <option value="GROUP_TO_KNOCKOUT" disabled={!blueprint.canUseGroups}>
+                      Groups + Knockout {!blueprint.canUseGroups ? '(Requires capacity ≥ 4)' : ''}
+                    </option>
                     <option value="DOUBLE_ELIMINATION">Double Elimination</option>
                   </>
                 )}
               </select>
             </div>
           </div>
+
+          {competitionType === 'TOURNAMENT' && blueprint.format === 'GROUP_TO_KNOCKOUT' && (
+            <div className="grid grid-cols-2 gap-4">
+              <div className="space-y-1.5">
+                <label className="text-xs font-bold uppercase tracking-wider text-muted-foreground">
+                  Groups
+                </label>
+                <select
+                  value={blueprint.groupCount}
+                  onChange={(e) => syncAfterCapacity(maxParticipants, competitionType, blueprint.format, Number(e.target.value))}
+                  className="w-full text-xs rounded-lg bg-secondary border border-border px-3 py-2 text-foreground focus:border-primary focus:outline-none"
+                >
+                  {blueprint.allowedGroupCounts.map((g) => (
+                    <option key={g} value={g}>
+                      {g} Groups
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <div className="space-y-1.5">
+                <label className="text-xs font-bold uppercase tracking-wider text-muted-foreground">
+                  Advance per Group
+                </label>
+                <select
+                  value={blueprint.advancePerGroup}
+                  onChange={(e) => setAdvancePerGroup(Number(e.target.value))}
+                  className="w-full text-xs rounded-lg bg-secondary border border-border px-3 py-2 text-foreground focus:border-primary focus:outline-none"
+                >
+                  {blueprint.allowedAdvanceCounts.map((a) => (
+                    <option key={a} value={a}>
+                      Top {a}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            </div>
+          )}
 
           <div className="grid grid-cols-2 gap-4">
             <div className="space-y-1.5">
@@ -228,21 +361,7 @@ export function TournamentEditModal({
             </div>
           </div>
 
-          <div className="grid grid-cols-3 gap-3">
-            <div className="space-y-1.5">
-              <label className="text-xs font-bold uppercase tracking-wider text-muted-foreground">
-                Capacity
-              </label>
-              <input
-                type="number"
-                min="2"
-                max="64"
-                value={maxParticipants}
-                onChange={(e) => setMaxParticipants(Number(e.target.value))}
-                className="w-full text-xs rounded-lg bg-secondary border border-border px-3 py-2 text-foreground focus:border-primary focus:outline-none"
-              />
-            </div>
-
+          <div className="grid grid-cols-2 gap-3">
             <div className="space-y-1.5">
               <label className="text-xs font-bold uppercase tracking-wider text-muted-foreground">
                 Entry Fee

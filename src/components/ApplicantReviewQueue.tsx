@@ -345,6 +345,8 @@ export function ApplicantReviewQueue({
     : false;
   const minRequired = Math.max(2, selectedTournament?.minParticipants || 2);
   const maxCapacity = selectedTournament?.maxParticipants || 16;
+  const slotsLeft = Math.max(0, maxCapacity - approvedList.length);
+  const isRosterFull = slotsLeft === 0;
   const canGenerate = approvedList.length >= minRequired;
 
   // Existing players not yet in this competition
@@ -421,11 +423,24 @@ export function ApplicantReviewQueue({
       {selectedTournament && (
         <div className="p-5 rounded-xl border border-primary/30 bg-card shadow-sm space-y-4">
           <div className="flex flex-wrap items-center justify-between gap-3">
-            <div className="flex items-center gap-2">
-              <UserPlus className="w-4 h-4 text-primary" />
-              <h3 className="font-display text-lg tracking-wide">
-                Add Players to {selectedTournament.title}
-              </h3>
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <UserPlus className="w-4 h-4 text-primary" />
+                <h3 className="font-display text-lg tracking-wide">
+                  Add Players to {selectedTournament.title}
+                </h3>
+              </div>
+              <span
+                className={`text-[11px] font-bold px-2.5 py-1 rounded-md border ${
+                  isRosterFull
+                    ? 'bg-amber-500/15 text-amber-400 border-amber-500/30'
+                    : 'bg-secondary text-muted-foreground border-border'
+                }`}
+              >
+                {isRosterFull
+                  ? `Roster Full (${approvedList.length}/${maxCapacity})`
+                  : `${slotsLeft} spot${slotsLeft === 1 ? '' : 's'} remaining (${approvedList.length}/${maxCapacity})`}
+              </span>
             </div>
 
             <div className="flex rounded-lg bg-secondary p-1 border border-border text-xs font-bold">
@@ -634,14 +649,20 @@ export function ApplicantReviewQueue({
             <div className="flex justify-end">
               <button
                 type="submit"
-                disabled={addingPlayer}
-                className="px-4 py-2 rounded-lg bg-primary text-primary-foreground text-xs font-bold shadow hover:bg-primary/90 transition flex items-center gap-1.5"
+                disabled={addingPlayer || isRosterFull}
+                className={`px-4 py-2 rounded-lg text-xs font-bold shadow transition flex items-center gap-1.5 ${
+                  isRosterFull
+                    ? 'bg-secondary text-muted-foreground cursor-not-allowed border border-border'
+                    : 'bg-primary text-primary-foreground hover:bg-primary/90'
+                }`}
               >
                 <UserPlus className="w-3.5 h-3.5" />
-                {addingPlayer
+                {isRosterFull
+                  ? `Capacity Reached (${maxCapacity}/${maxCapacity})`
+                  : addingPlayer
                   ? 'Adding...'
                   : addMode === 'bulk'
-                  ? 'Bulk Add Players'
+                  ? `Bulk Add Players (Max ${slotsLeft})`
                   : 'Add Player to Roster'}
               </button>
             </div>

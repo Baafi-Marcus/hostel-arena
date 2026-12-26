@@ -94,6 +94,21 @@ export async function POST(
       return NextResponse.json({ error: 'Competition not found' }, { status: 404 });
     }
 
+    const activeRosterCount = tourneyParticipants.filter(
+      (p) => p.status !== 'PENDING_APPROVAL' && p.status !== 'REJECTED'
+    ).length;
+    const maxCap = Math.max(2, tournament.maxParticipants || 16);
+    const remainingSlots = Math.max(0, maxCap - activeRosterCount);
+
+    if (remainingSlots <= 0) {
+      return NextResponse.json(
+        {
+          error: `Capacity full: "${tournament.title}" has reached its limit of ${maxCap} players.`,
+        },
+        { status: 400 }
+      );
+    }
+
     const existingUsernames = new Set(allUsers.map((u) => u.username.toLowerCase()));
     const existingEmails = new Set(allUsers.map((u) => u.email.toLowerCase()));
 
@@ -233,6 +248,15 @@ export async function POST(
 
       existingUserIdsInTourney.add(item.userId);
       toCreate.push(item);
+    }
+
+    if (toCreate.length > remainingSlots) {
+      return NextResponse.json(
+        {
+          error: `Cannot add ${toCreate.length} players: only ${remainingSlots} of ${maxCap} capacity slots remaining.`,
+        },
+        { status: 400 }
+      );
     }
 
     const status = addedByAdmin ? 'APPROVED' : 'PENDING_APPROVAL';
